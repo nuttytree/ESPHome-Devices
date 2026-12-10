@@ -7,7 +7,10 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
+
+// Scheduler ids.
+static constexpr uint32_t SEQUENCE_OFF_TIMEOUT_ID = 0;
 
 void PrimaryPumpSwitch::add_auxiliary_pump_(AuxiliaryPumpSwitch *aux_switch) {
   if (aux_switch != nullptr) {
@@ -39,7 +42,7 @@ void PrimaryPumpSwitch::write_state(bool state) {
     if (any_aux_on || heater_was_active) {
       ESP_LOGD(TAG, "Sequenced shutdown: auxiliaries/heater off now, primary off in %" PRIu32 " ms",
                this->sequence_delay_ms_);
-      this->set_timeout("primary_seq_off", this->sequence_delay_ms_, [this]() {
+      this->set_timeout(SEQUENCE_OFF_TIMEOUT_ID, this->sequence_delay_ms_, [this]() {
         this->output_->set_state(false);
         this->publish_state(false);
         this->motor_running_ = false;

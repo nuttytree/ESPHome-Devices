@@ -16,7 +16,6 @@ from esphome.const import (
     CONF_ID,
     CONF_NAME,
     CONF_OUTPUT,
-    CONF_TRIGGER_ID,
     DEVICE_CLASS_PROBLEM,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
@@ -55,10 +54,8 @@ from .types import (
     AuxiliaryPumpSwitch,
     PrimaryPumpSwitch,
     PumpAnomalyReasonTextSensor,
-    PumpAnomalyResetButton,
     PumpAnomalyStatusBinarySensor,
     PumpAnomalySwitch,
-    PumpAnomalyTrigger,
     PumpCurrentStaleBinarySensor,
     PumpFlowLossBinarySensor,
     PumpNoCurrentBinarySensor,
@@ -130,7 +127,7 @@ PUMP_SCHEMA = {
             CONF_NAME: f"{DEFAULT_ANOMALY_BASELINE_RESET_BUTTON_PREFIX}{uuid.uuid4()}"
         },
     ): button.button_schema(
-        PumpAnomalyResetButton,
+        button.ApplyButton,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         icon="mdi:restart-alert",
     ),
@@ -184,9 +181,7 @@ PUMP_SCHEMA = {
     ),
     cv.Optional(CONF_ANOMALY_THRESHOLD_PCT, default=10): cv.int_range(min=1, max=100),
     cv.Optional(CONF_LEARNING_SAMPLES, default=200): cv.int_range(min=10, max=10000),
-    cv.Optional(CONF_ON_ANOMALY): automation.validate_automation(
-        {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(PumpAnomalyTrigger)}
-    ),
+    cv.Optional(CONF_ON_ANOMALY): automation.validate_automation({}),
     cv.Optional(CONF_FLOW_SENSOR): cv.use_id(binary_sensor.BinarySensor),
     cv.Optional(CONF_FLOW_TIMEOUT, default="2s"): cv.positive_time_period_milliseconds,
     cv.Optional(
@@ -279,10 +274,10 @@ async def pump_to_code(var, pump_config, delay_ms, disable_sensor, rtc):
                 reset_conf[CONF_NAME] = (
                     f"{pump_config[CONF_NAME]} Reset Anomaly Baseline"
                 )
-            reset_button = cg.new_Pvariable(reset_conf[CONF_ID])
-            await button.register_button(reset_button, reset_conf)
-            await cg.register_component(reset_button, reset_conf)
-            cg.add(reset_button.set_pump(var))
+            # The press is never refused: the capture rules (a complete run, and with a
+            # flow sensor, flow present) keep the new baseline clean, not the button.
+            buttons = button.sub_buttons(pump_config, parent=var)
+            await buttons.create(reset_conf, None, apply="reset_anomaly_baseline()")
 
         status_conf = pump_config[CONF_ANOMALY_STATUS_BINARY_SENSOR]
         if status_conf.get(CONF_NAME, "").startswith(
@@ -307,8 +302,9 @@ async def pump_to_code(var, pump_config, delay_ms, disable_sensor, rtc):
         cg.add(var.set_anomaly_threshold_pct(pump_config[CONF_ANOMALY_THRESHOLD_PCT]))
         cg.add(var.set_learning_samples(pump_config[CONF_LEARNING_SAMPLES]))
         for conf in pump_config.get(CONF_ON_ANOMALY, []):
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
-            await automation.build_automation(trigger, [(cg.std_string, "x")], conf)
+            await automation.build_callback_automation(
+                var, "add_on_anomaly_callback", [(cg.StringRef, "x")], conf
+            )
 
         no_current_conf = pump_config[CONF_NO_CURRENT_BINARY_SENSOR]
         if no_current_conf.get(CONF_NAME, "").startswith(

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <string>
 #include <vector>
 
 #include "esphome/core/component.h"
@@ -70,7 +69,8 @@ class EcoNetZoneControl : public climate::Climate, public Component, public econ
   // Pointer to primary zone — set in setup() after zones_ vector is finalized
   EconetZone *primary_zone_{nullptr};
   std::vector<EconetZone> zones_;
-  std::string operating_mode_state_;
+  /// What the operating mode datapoint last reported, classified as it arrived.
+  climate::ClimateAction operating_mode_action_{climate::CLIMATE_ACTION_IDLE};
   uint8_t automatic_fan_mode_{0};
   std::vector<FanModeEntry> fan_modes_;
   std::vector<ModeEntry> modes_;

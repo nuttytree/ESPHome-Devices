@@ -98,17 +98,13 @@ async def to_code(config):
     var = await water_heater.new_water_heater(config)
     await cg.register_component(var, config)
 
-    source = await cg.get_variable(config[CONF_SOURCE_WATER_HEATER])
-    cg.add(var.set_source_water_heater(source))
-
-    if lower_tank_sens := config.get(CONF_TEMPERATURE_SENSOR):
-        sens = await cg.get_variable(lower_tank_sens)
-        cg.add(var.set_temperature_sensor(sens))
-
-    if CONF_TEMPERATURE_SENSOR_OFFSET in config:
-        cg.add(
-            var.set_temperature_sensor_offset(config[CONF_TEMPERATURE_SENSOR_OFFSET])
-        )
+    await cg.add_variable(var.set_source_water_heater, config[CONF_SOURCE_WATER_HEATER])
+    await cg.add_variable(
+        var.set_temperature_sensor, config.get(CONF_TEMPERATURE_SENSOR)
+    )
+    cg.add_optional(
+        var.set_temperature_sensor_offset, config.get(CONF_TEMPERATURE_SENSOR_OFFSET)
+    )
     cg.add(var.set_min_temperature(config[CONF_MIN_TEMPERATURE]))
     cg.add(var.set_max_temperature(config[CONF_MAX_TEMPERATURE]))
     cg.add(var.set_target_temperature_step(config[CONF_TARGET_TEMPERATURE_STEP]))

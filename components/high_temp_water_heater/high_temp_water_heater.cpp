@@ -18,7 +18,7 @@ static bool floats_equal(float a, float b) {
   return std::abs(a - b) < 0.1f;
 }
 
-static const char *const TAG = "water_heater.high_temp_water_heater";
+ESPHOME_LOG_TAG(TAG, "water_heater.high_temp_water_heater");
 
 void HighTempWaterHeater::setup() {
   // Note: WaterHeater has no state callback, so the source is polled via loop().

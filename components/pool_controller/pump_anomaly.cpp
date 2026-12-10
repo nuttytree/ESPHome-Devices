@@ -8,7 +8,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
 
 void PumpSwitch::reset_anomaly_baseline() {
 #ifdef USE_SENSOR
@@ -223,7 +223,7 @@ void PumpSwitch::process_startup_peak_() {
     this->anomaly_pref_.save(&bl);
 }
 
-void PumpSwitch::fire_anomaly_(const std::string &reason) {
+void PumpSwitch::fire_anomaly_(const char *reason) {
   if (this->anomaly_reason_sensor_ != nullptr)
     this->anomaly_reason_sensor_->publish_state(reason);
 
@@ -231,18 +231,15 @@ void PumpSwitch::fire_anomaly_(const std::string &reason) {
   if (now - this->last_anomaly_ms_ < ANOMALY_COOLDOWN_MS)
     return;
   this->last_anomaly_ms_ = now;
-  ESP_LOGW(TAG, "'%s' pump anomaly: %s (baseline=%.3fA)", LOG_STR_ARG(this->get_log_name()), reason.c_str(),
+  ESP_LOGW(TAG, "'%s' pump anomaly: %s (baseline=%.3fA)", LOG_STR_ARG(this->get_log_name()), reason,
            this->anomaly_baseline_.steady_state);
-  if (this->anomaly_trigger_ != nullptr)
-    this->anomaly_trigger_->trigger(reason);
+  this->anomaly_callback_.call(StringRef(reason));
 }
 
 void PumpAnomalySwitch::setup() {
   Component::setup();
-  bool initial_state = this->get_initial_state_with_restore_mode().value_or(false);
-  this->publish_state(initial_state);
-  if (this->pump_ != nullptr)
-    this->pump_->set_enable_anomaly_detection(this->state);
+  // Drives the restored state through write_state(), which publishes it and hands it to the pump.
+  this->restore(false);
 }
 
 void PumpAnomalySwitch::write_state(bool state) {
@@ -254,15 +251,6 @@ void PumpAnomalySwitch::write_state(bool state) {
 void PumpAnomalyStatusBinarySensor::setup() {
   Component::setup();
   this->publish_initial_state(false);
-}
-
-/// Always resets — the press is never refused. Contamination of the new baseline is prevented
-/// by the capture rules themselves (a complete run is required, and with a flow sensor, flow
-/// must be present), not by second-guessing when the button may be pressed.
-void PumpAnomalyResetButton::press_action() {
-  if (this->pump_ == nullptr)
-    return;
-  this->pump_->reset_anomaly_baseline();
 }
 
 void PumpAnomalyReasonTextSensor::setup() {

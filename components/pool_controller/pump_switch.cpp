@@ -7,7 +7,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
 
 // Minimum time the pump must stay off between duty cycles, protecting the motor from short-cycling.
 static constexpr uint32_t MIN_OFF_TIME_MS = 5u * 60u * 1000u;

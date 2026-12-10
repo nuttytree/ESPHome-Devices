@@ -4,7 +4,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.select";
+ESPHOME_LOG_TAG(TAG, "pool_controller.select");
 
 void ScheduleSelect::setup() {
   this->pref_ = this->make_entity_preference<size_t>();
