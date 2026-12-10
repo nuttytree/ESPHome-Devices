@@ -65,9 +65,9 @@ climate:
       #   minimum_temperature_delta: .8°F
       # - fan_mode: 4
       #   minimum_temperature_delta: 1.2°F
-      - fan_mode: 3
+      - fan_mode: 2
         minimum_temperature_delta: 0°F
-      - fan_mode: 5
+      - fan_mode: 3
         minimum_temperature_delta: 2°F
     visual:
       min_temperature: 60°F
