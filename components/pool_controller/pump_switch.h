@@ -1,7 +1,7 @@
 #pragma once
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 #include "esphome/core/time.h"
@@ -43,9 +43,8 @@ struct PumpRunState {
 
 /// Persisted baseline data for current-draw anomaly detection.
 /// Kept here (rather than in pump_anomaly.h) because it is a by-value member
-/// of PumpSwitch below, so PumpSwitch needs the complete type — moving it to
-/// pump_anomaly.h would create a circular include (pump_anomaly.h already
-/// needs the complete PumpSwitch type for PumpAnomalyTrigger's constructor).
+/// of PumpSwitch below, so PumpSwitch needs the complete type — and
+/// pump_anomaly.h includes this header, not the other way round.
 struct AnomalyBaseline {
   float steady_state{0.0f};  ///< EMA baseline of steady-state run current (amps).
   float drift_ema{0.0f};     ///< Slow EMA for long-term bearing-wear/prime-loss detection.
@@ -113,8 +112,19 @@ class PumpSwitch : public switch_::Switch, public Component {
   void set_anomaly_threshold_pct(float pct) { this->anomaly_threshold_pct_ = pct; }
   /// Number of steady-state samples to collect before locking the baseline. Default: 200.
   void set_learning_samples(uint32_t n) { this->learning_samples_ = n; }
-  /// Called by PumpAnomalyTrigger to register the automation callback.
-  void set_anomaly_trigger(Trigger<std::string> *trigger) { this->anomaly_trigger_ = trigger; }
+  /// Registers a callback for detected current-draw anomalies; `on_anomaly` automations are
+  /// wired up through this. The argument is the reason, one of:
+  ///   "CURRENT_HIGH"     – steady-state current exceeds baseline by threshold_pct
+  ///   "CURRENT_LOW"      – steady-state current is below baseline by threshold_pct
+  ///   "NO_STARTUP_SPIKE" – inrush peak absent on start (possible capacitor fault)
+  ///   "BASELINE_DRIFT"   – slow drift away from baseline in either direction (bearing wear
+  ///                        if rising, prime/flow loss if falling)
+  ///   "VARIANCE_SPIKE"   – live current spread has grown well beyond its learned baseline
+  ///                        stdev; catches instability (e.g. air ingestion) before the mean
+  ///                        current has moved enough to trip CURRENT_LOW/HIGH
+  template<typename F> void add_on_anomaly_callback(F &&callback) {
+    this->anomaly_callback_.add(std::forward<F>(callback));
+  }
   void set_anomaly_status_sensor(binary_sensor::BinarySensor *sensor) { this->anomaly_status_sensor_ = sensor; }
   /// Optional text sensor publishing the reason string ("CURRENT_HIGH", "BASELINE_DRIFT", etc.)
   /// of the most recent anomaly, so a single `on` state can be disambiguated.
@@ -242,7 +252,7 @@ class PumpSwitch : public switch_::Switch, public Component {
 #endif
   float anomaly_threshold_pct_{20.0f};  ///< % deviation from baseline that triggers an anomaly alert.
   uint32_t learning_samples_{200};      ///< Samples to collect before the baseline is locked.
-  Trigger<std::string> *anomaly_trigger_{nullptr};
+  LazyCallbackManager<void(StringRef)> anomaly_callback_;  ///< Usually empty: on_anomaly is optional.
 
   AnomalyBaseline anomaly_baseline_{};
   bool baseline_locked_{false};       ///< True once learning_samples_ steady-state samples have been collected.
@@ -337,8 +347,8 @@ class PumpSwitch : public switch_::Switch, public Component {
   void tick_anomaly_();          ///< Called at 1 Hz while the pump is running. Implemented in pump_anomaly.cpp.
   void process_startup_peak_();  ///< Evaluates the inrush peak captured during the startup window. Implemented in
                                  ///< pump_anomaly.cpp.
-  void fire_anomaly_(const std::string &reason);  ///< Logs + triggers the anomaly automation (5-min debounce).
-                                                  ///< Implemented in pump_anomaly.cpp.
+  void fire_anomaly_(const char *reason);  ///< Logs + calls the anomaly callbacks (5-min debounce).
+                                           ///< Implemented in pump_anomaly.cpp.
 #endif
 
   /// Flow-based runtime tracking used only when no current sensor is configured.

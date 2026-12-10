@@ -1,8 +1,6 @@
-from esphome import automation
 import esphome.codegen as cg
 from esphome.components import (
     binary_sensor,
-    button,
     select as esphome_select,
     switch as esphome_switch,
     text_sensor,
@@ -30,9 +28,6 @@ PumpAnomalySwitch = pool_controller_ns.class_(
 PumpAnomalyStatusBinarySensor = pool_controller_ns.class_(
     "PumpAnomalyStatusBinarySensor", binary_sensor.BinarySensor, cg.Component
 )
-PumpAnomalyResetButton = pool_controller_ns.class_(
-    "PumpAnomalyResetButton", button.Button, cg.Component
-)
 PumpAnomalyReasonTextSensor = pool_controller_ns.class_(
     "PumpAnomalyReasonTextSensor", text_sensor.TextSensor, cg.Component
 )
@@ -47,7 +42,4 @@ PumpFlowLossBinarySensor = pool_controller_ns.class_(
 )
 PumpUnexpectedFlowBinarySensor = pool_controller_ns.class_(
     "PumpUnexpectedFlowBinarySensor", binary_sensor.BinarySensor, cg.Component
-)
-PumpAnomalyTrigger = pool_controller_ns.class_(
-    "PumpAnomalyTrigger", automation.Trigger.template(cg.std_string)
 )

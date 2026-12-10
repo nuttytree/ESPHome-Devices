@@ -7,7 +7,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
 
 void PumpSwitch::set_flow_loss_(bool latched) {
   if (latched == this->flow_loss_latched_)

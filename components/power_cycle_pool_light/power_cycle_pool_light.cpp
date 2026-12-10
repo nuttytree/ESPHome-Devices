@@ -5,7 +5,12 @@
 
 namespace esphome::power_cycle_pool_light {
 
-static const char *const TAG = "power_cycle_pool_light";
+ESPHOME_LOG_TAG(TAG, "power_cycle_pool_light");
+
+// Scheduler ids.
+static constexpr uint32_t TURN_ON_TIMEOUT_ID = 0;
+static constexpr uint32_t COLOR_CHANGE_TIMEOUT_ID = 1;
+static constexpr uint32_t COLOR_RESET_TIMEOUT_ID = 2;
 
 light::LightTraits PowerCyclePoolLightOutput::get_traits() {
   auto traits = light::LightTraits();
@@ -59,7 +64,7 @@ void PowerCyclePoolLightOutput::write_state(light::LightState *state) {
   this->state_->current_values_as_binary(&target_state);
 
   if (!target_state) {
-    this->cancel_timeout("TURN_ON");
+    this->cancel_timeout(TURN_ON_TIMEOUT_ID);
     this->set_output_state_(false);
     return;
   }
@@ -72,7 +77,7 @@ void PowerCyclePoolLightOutput::write_state(light::LightState *state) {
     if (off_for < this->min_off_time_) {
       uint32_t remaining = this->min_off_time_ - off_for;
       ESP_LOGD(TAG, "Delaying turn on by %ums to satisfy the minimum off time", remaining);
-      this->set_timeout("TURN_ON", remaining, [this]() { this->write_state(this->state_); });
+      this->set_timeout(TURN_ON_TIMEOUT_ID, remaining, [this]() { this->write_state(this->state_); });
       return;
     }
   }
@@ -88,7 +93,7 @@ void PowerCyclePoolLightOutput::write_state(light::LightState *state) {
     call.perform();
   } else if (this->get_target_color_() != current_color) {
     this->is_changing_colors_ = true;
-    this->set_timeout("COLOR_CHANGE", this->color_change_time_, [this]() { this->color_change_off_(); });
+    this->set_timeout(COLOR_CHANGE_TIMEOUT_ID, this->color_change_time_, [this]() { this->color_change_off_(); });
   }
 }
 
@@ -102,7 +107,7 @@ void PowerCyclePoolLightOutput::set_output_state_(bool state) {
 
 void PowerCyclePoolLightOutput::color_change_off_() {
   this->set_output_state_(false);
-  this->set_timeout("COLOR_CHANGE", this->color_change_time_, [this]() { this->color_change_on_(); });
+  this->set_timeout(COLOR_CHANGE_TIMEOUT_ID, this->color_change_time_, [this]() { this->color_change_on_(); });
 }
 
 void PowerCyclePoolLightOutput::color_change_on_() {
@@ -114,14 +119,14 @@ void PowerCyclePoolLightOutput::color_change_on_() {
   ESP_LOGV(TAG, "Color change step: current=%u, target=%u", new_color, target_color);
 
   if (new_color != target_color) {
-    this->set_timeout("COLOR_CHANGE", this->color_change_time_, [this]() { this->color_change_off_(); });
+    this->set_timeout(COLOR_CHANGE_TIMEOUT_ID, this->color_change_time_, [this]() { this->color_change_off_(); });
   } else {
     bool target_state;
     this->state_->current_values_as_binary(&target_state);
     if (target_state) {
       this->is_changing_colors_ = false;
     } else {
-      this->set_timeout("COLOR_CHANGE", this->color_change_time_, [this]() {
+      this->set_timeout(COLOR_CHANGE_TIMEOUT_ID, this->color_change_time_, [this]() {
         this->is_changing_colors_ = false;
         this->write_state(this->state_);
       });
@@ -160,8 +165,8 @@ void PowerCyclePoolLightOutput::color_reset() {
   // reset sequence from the light's user guide, which puts the physical light back on the first color,
   // and then step the light back to the color it is supposed to be showing.
   ESP_LOGI(TAG, "Starting color reset (target color: %u)", this->get_target_color_());
-  this->cancel_timeout("COLOR_CHANGE");
-  this->cancel_timeout("TURN_ON");
+  this->cancel_timeout(COLOR_CHANGE_TIMEOUT_ID);
+  this->cancel_timeout(TURN_ON_TIMEOUT_ID);
   this->is_changing_colors_ = true;
   this->reset_step_index_ = 0;
   this->run_reset_step_();
@@ -171,7 +176,7 @@ void PowerCyclePoolLightOutput::run_reset_step_() {
   if (this->reset_step_index_ < this->reset_sequence_.size()) {
     const ResetStep &step = this->reset_sequence_[this->reset_step_index_++];
     this->set_output_state_(step.state);
-    this->set_timeout("COLOR_RESET", step.duration, [this]() { this->run_reset_step_(); });
+    this->set_timeout(COLOR_RESET_TIMEOUT_ID, step.duration, [this]() { this->run_reset_step_(); });
     return;
   }
 

@@ -9,7 +9,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.heater";
+ESPHOME_LOG_TAG(TAG, "pool_controller.heater");
 
 /// NaN-safe float comparison with a small epsilon (0.05 °C ≈ 0.09 °F).
 static bool floats_equal(float a, float b) {

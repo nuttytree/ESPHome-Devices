@@ -3,17 +3,34 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <string>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::econet_zone_control {
 
-static const char *const TAG = "econet_zone_control";
+ESPHOME_LOG_TAG(TAG, "econet_zone_control");
 
 namespace {
 inline float fahrenheit_to_celsius(float f) { return (f - 32.0f) * 5.0f / 9.0f; }
 inline float celsius_to_fahrenheit(float c) { return c * 9.0f / 5.0f + 32.0f; }
+
+// Maps the operating mode datapoint's text to the action it reports. Done once when the
+// datapoint arrives, so the string itself never has to be kept.
+climate::ClimateAction action_from_operating_mode(const std::string &state) {
+  // "Off" is matched first and deliberately shares the fallback's body: it must win over a
+  // state string that also contains another keyword, so it cannot be folded into the else.
+  if (state.find("Off") != std::string::npos)  // NOLINT(bugprone-branch-clone)
+    return climate::CLIMATE_ACTION_IDLE;
+  if (state.find("Heat") != std::string::npos)
+    return climate::CLIMATE_ACTION_HEATING;
+  if (state.find("Cool") != std::string::npos)
+    return climate::CLIMATE_ACTION_COOLING;
+  if (state.find("Fan") != std::string::npos)
+    return climate::CLIMATE_ACTION_FAN;
+  return climate::CLIMATE_ACTION_IDLE;
+}
 }  // namespace
 
 void EcoNetZoneControl::setup() {
@@ -125,7 +142,7 @@ void EcoNetZoneControl::setup() {
         this->operating_mode_id_, this->request_mod_, this->request_once_,
         [this](const econet::EconetDatapoint &dp) {
           ESP_LOGD(TAG, "Operating mode datapoint: %s", dp.value_string.c_str());
-          this->operating_mode_state_ = dp.value_string;
+          this->operating_mode_action_ = action_from_operating_mode(dp.value_string);
           this->update_current_action_();
         },
         false, this->src_adr_);
@@ -320,20 +337,7 @@ void EcoNetZoneControl::update_current_action_() {
   } else if (this->operating_mode_id_ == nullptr || !*this->operating_mode_id_) {
     new_action = climate::CLIMATE_ACTION_IDLE;
   } else {
-    const std::string &state = this->operating_mode_state_;
-    // "Off" is matched first and deliberately shares the fallback's body: it must win over a
-    // state string that also contains another keyword, so it cannot be folded into the else.
-    if (state.find("Off") != std::string::npos) {  // NOLINT(bugprone-branch-clone)
-      new_action = climate::CLIMATE_ACTION_IDLE;
-    } else if (state.find("Heat") != std::string::npos) {
-      new_action = climate::CLIMATE_ACTION_HEATING;
-    } else if (state.find("Cool") != std::string::npos) {
-      new_action = climate::CLIMATE_ACTION_COOLING;
-    } else if (state.find("Fan") != std::string::npos) {
-      new_action = climate::CLIMATE_ACTION_FAN;
-    } else {
-      new_action = climate::CLIMATE_ACTION_IDLE;
-    }
+    new_action = this->operating_mode_action_;
   }
   if (new_action == this->action)
     return;

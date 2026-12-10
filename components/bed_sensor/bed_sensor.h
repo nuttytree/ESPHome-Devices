@@ -1,7 +1,5 @@
 #pragma once
 
-#include <string>
-
 #include "esphome/core/component.h"
 
 #include "esphome/components/adc/adc_sensor.h"
@@ -32,6 +30,7 @@ class BedSensor : public PollingComponent {
 
   void set_someone_sensor(binary_sensor::BinarySensor *someone_in_bed) { this->someone_in_bed_ = someone_in_bed; }
   void set_someone_name(const char *someone_name) { this->someone_name_ = someone_name; }
+  void set_combined_name(const char *combined_name) { this->combined_name_ = combined_name; }
 
   void set_count_sensor(sensor::Sensor *count) { this->count_ = count; }
 
@@ -61,7 +60,7 @@ class BedSensor : public PollingComponent {
   text_sensor::TextSensor *status_{nullptr};
 
   bool last_updated_side_one_{false};
-  std::string combined_name_;
+  const char *combined_name_{nullptr};
   float side_one_value_{1024.0f};
   float side_two_value_{1024.0f};
 };

@@ -8,8 +8,9 @@ from esphome.const import (
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
 
-CODEOWNERS = ["@nuttytree"]
 AUTO_LOAD = ["binary_sensor", "sensor", "text_sensor"]
+CODEOWNERS = ["@nuttytree"]
+DOMAIN = "bed_sensor"
 
 adc_ns = cg.esphome_ns.namespace("adc")
 ADCSensor = adc_ns.class_("ADCSensor")
@@ -100,6 +101,14 @@ async def to_code(config):
     )
     cg.add(
         var.set_side_two_sensor(await binary_sensor.new_binary_sensor(side_two_config))
+    )
+
+    # Built here rather than at runtime, so the status text sensor publishes a string
+    # literal instead of concatenating one on the heap.
+    cg.add(
+        var.set_combined_name(
+            f"{side_one_config[CONF_STATUS_NAME]} and {side_two_config[CONF_STATUS_NAME]}"
+        )
     )
 
     someone_config = config[CONF_SOMEONE]

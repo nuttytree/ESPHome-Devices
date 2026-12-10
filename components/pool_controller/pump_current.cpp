@@ -8,7 +8,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
 
 void PumpSwitch::update_no_current_() {
   // Suppressed while the reading is stale: "commanded on but no current" is a claim about the

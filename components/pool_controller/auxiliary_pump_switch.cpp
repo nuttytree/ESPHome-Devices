@@ -6,7 +6,10 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller.switch";
+ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
+
+// Scheduler ids.
+static constexpr uint32_t SEQUENCE_ON_TIMEOUT_ID = 0;
 
 void AuxiliaryPumpSwitch::set_primary_pump(PrimaryPumpSwitch *primary_pump) {
   if (primary_pump != nullptr) {
@@ -24,11 +27,11 @@ void AuxiliaryPumpSwitch::write_state(bool state) {
 
   if (state && this->primary_pump_ != nullptr && !this->primary_pump_->state) {
     // Primary is off — turn it on first, then retry after 2 s.
-    // Named timeout cancels any previous pending attempt, preventing stacking.
+    // Reusing the id replaces any previous pending attempt, preventing stacking.
     ESP_LOGD(TAG, "Primary off — turning it on and delaying auxiliary start by %" PRIu32 " ms",
              this->sequence_delay_ms_);
     this->primary_pump_->turn_on();
-    this->set_timeout("aux_seq_on", this->sequence_delay_ms_, [this]() {
+    this->set_timeout(SEQUENCE_ON_TIMEOUT_ID, this->sequence_delay_ms_, [this]() {
       this->turn_on();  // Re-enter write_state; primary is on now so it proceeds.
     });
     return;

@@ -9,7 +9,7 @@
 
 namespace esphome::pool_controller {
 
-static const char *const TAG = "pool_controller";
+ESPHOME_LOG_TAG(TAG, "pool_controller");
 
 void PoolController::setup() {
   ESP_LOGCONFIG(TAG, "Setting up Pool Controller");

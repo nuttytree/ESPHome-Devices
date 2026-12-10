@@ -29,6 +29,7 @@ AUTO_LOAD = [
     "water_heater",
 ]
 DEPENDENCIES = ["time"]
+DOMAIN = "pool_controller"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -56,18 +57,16 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
-    rtc = await cg.get_variable(config[CONF_TIME_ID])
-    cg.add(var.set_rtc(rtc))
+    rtc = await cg.add_variable(var.set_rtc, config[CONF_TIME_ID])
 
     delay_ms = config[CONF_SEQUENCE_DELAY]
     cg.add(var.set_sequence_delay(delay_ms))
     cg.add(var.set_state_save_interval(config[CONF_STATE_SAVE_INTERVAL]))
     cg.add(var.set_max_resume_age(config[CONF_MAX_RESUME_AGE]))
 
-    disable_sensor = None
-    if CONF_DISABLE_PUMPS_SENSOR in config:
-        disable_sensor = await cg.get_variable(config[CONF_DISABLE_PUMPS_SENSOR])
-        cg.add(var.set_disable_pumps_sensor(disable_sensor))
+    disable_sensor = await cg.add_variable(
+        var.set_disable_pumps_sensor, config.get(CONF_DISABLE_PUMPS_SENSOR)
+    )
 
     # Primary pump
     primary_config = config[CONF_PRIMARY_PUMP]
@@ -92,5 +91,5 @@ async def to_code(config):
         cg.add(var.set_auxiliary_pumps(aux_pumps))
 
     # Pool heater (optional)
-    if CONF_POOL_HEATER in config:
-        await heater_to_code(var, config[CONF_POOL_HEATER], primary)
+    if (heater_config := config.get(CONF_POOL_HEATER)) is not None:
+        await heater_to_code(var, heater_config, primary)
