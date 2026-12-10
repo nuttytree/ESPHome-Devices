@@ -45,7 +45,7 @@ void PumpSwitch::setup() {
       this->sample_count_ = this->anomaly_baseline_.sample_count;
       this->baseline_locked_ = (this->sample_count_ >= this->learning_samples_);
       ESP_LOGD(TAG, "'%s' anomaly baseline restored: %.3fA (%s, %" PRIu32 " samples, %u startup runs)",
-               this->get_name().c_str(), this->anomaly_baseline_.steady_state,
+               LOG_STR_ARG(this->get_log_name()), this->anomaly_baseline_.steady_state,
                this->baseline_locked_ ? "locked" : "learning", this->sample_count_,
                this->anomaly_baseline_.startup_runs);
     }
@@ -108,20 +108,20 @@ void PumpSwitch::save_run_state_() {
 void PumpSwitch::restore_run_state_(const ESPTime &now, uint32_t max_age_s) {
   const PumpRunState &state = this->saved_run_state_;
   if (state.saved_utc == 0) {
-    ESP_LOGD(TAG, "'%s' no saved state to resume from", this->get_name().c_str());
+    ESP_LOGD(TAG, "'%s' no saved state to resume from", LOG_STR_ARG(this->get_log_name()));
     return;
   }
 
   const uint32_t now_utc = static_cast<uint32_t>(now.timestamp);
   if (now_utc < state.saved_utc) {
-    ESP_LOGW(TAG, "'%s' saved state is timestamped in the future — ignoring", this->get_name().c_str());
+    ESP_LOGW(TAG, "'%s' saved state is timestamped in the future — ignoring", LOG_STR_ARG(this->get_log_name()));
     return;
   }
 
   const uint32_t age_s = now_utc - state.saved_utc;
   if (age_s > max_age_s) {
-    ESP_LOGI(TAG, "'%s' saved state is %" PRIu32 "s old (limit %" PRIu32 "s) — starting cold", this->get_name().c_str(),
-             age_s, max_age_s);
+    ESP_LOGI(TAG, "'%s' saved state is %" PRIu32 "s old (limit %" PRIu32 "s) — starting cold",
+             LOG_STR_ARG(this->get_log_name()), age_s, max_age_s);
     return;
   }
 
@@ -145,7 +145,7 @@ void PumpSwitch::restore_run_state_(const ESPTime &now, uint32_t max_age_s) {
   this->can_turn_on_at_ms_ = millis_64() + remaining_ms;
 
   ESP_LOGI(TAG, "'%s' resumed from state %" PRIu32 "s old: runtime %" PRIu32 "s%s, may start in %" PRIu32 "s",
-           this->get_name().c_str(), age_s, this->runtime_seconds_,
+           LOG_STR_ARG(this->get_log_name()), age_s, this->runtime_seconds_,
            (slot_hour == state.slot_hour) ? "" : " (new slot, reset)", remaining_ms / 1000);
 }
 

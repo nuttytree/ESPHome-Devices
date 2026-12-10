@@ -51,9 +51,9 @@ void HighTempWaterHeater::loop() { this->update_state_(); }
 
 void HighTempWaterHeater::dump_config() {
   LOG_WATER_HEATER("", "High Temp Water Heater", this);
-  ESP_LOGCONFIG(TAG, "  Source Water Heater: %s", this->source_->get_name().c_str());
+  ESP_LOGCONFIG(TAG, "  Source Water Heater: %s", LOG_STR_ARG(this->source_->get_log_name()));
   if (this->temperature_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Temperature Sensor: %s", this->temperature_sensor_->get_name().c_str());
+    ESP_LOGCONFIG(TAG, "  Temperature Sensor: %s", LOG_STR_ARG(this->temperature_sensor_->get_log_name()));
     ESP_LOGCONFIG(TAG, "  Temperature Sensor Offset: %.1f", this->temperature_sensor_offset_);
   }
   ESP_LOGCONFIG(TAG, "  Dead Band: %.1f", this->dead_band_);

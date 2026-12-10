@@ -34,8 +34,8 @@ void PumpSwitch::update_flow_based_runtime_(uint64_t now) {
   if (flow_running == this->flow_running_)
     return;
 
-  ESP_LOGD(TAG, "'%s' flow running state: %s (output=%s)", this->get_name().c_str(), flow_running ? "YES" : "NO",
-           this->state ? "ON" : "OFF");
+  ESP_LOGD(TAG, "'%s' flow running state: %s (output=%s)", LOG_STR_ARG(this->get_log_name()),
+           flow_running ? "YES" : "NO", this->state ? "ON" : "OFF");
   this->flow_running_ = flow_running;
   // With no current sensor, flow is also the only evidence the motor is turning, so it has to
   // anchor the turn-on timestamp as well. When current is available it does that job instead,
@@ -57,10 +57,10 @@ void PumpSwitch::update_flow_watchdogs_(uint64_t now) {
       // Pump expected to produce flow but sensor reports none.
       if (this->flow_check_start_ms_ == 0) {
         this->flow_check_start_ms_ = now;
-        ESP_LOGD(TAG, "'%s' no flow detected — starting %" PRIu32 " ms watchdog", this->get_name().c_str(),
+        ESP_LOGD(TAG, "'%s' no flow detected — starting %" PRIu32 " ms watchdog", LOG_STR_ARG(this->get_log_name()),
                  this->flow_timeout_ms_);
       } else if (now - this->flow_check_start_ms_ >= this->flow_timeout_ms_) {
-        ESP_LOGW(TAG, "'%s' no flow for %" PRIu32 " ms — shutting down pump", this->get_name().c_str(),
+        ESP_LOGW(TAG, "'%s' no flow for %" PRIu32 " ms — shutting down pump", LOG_STR_ARG(this->get_log_name()),
                  this->flow_timeout_ms_);
         this->flow_check_start_ms_ = 0;
         this->set_flow_loss_(true);
@@ -69,7 +69,7 @@ void PumpSwitch::update_flow_watchdogs_(uint64_t now) {
     } else {
       // Flow is present, or pump is not expected to be running — reset watchdog.
       if (this->flow_check_start_ms_ != 0) {
-        ESP_LOGD(TAG, "'%s' flow confirmed — clearing no-flow watchdog", this->get_name().c_str());
+        ESP_LOGD(TAG, "'%s' flow confirmed — clearing no-flow watchdog", LOG_STR_ARG(this->get_log_name()));
         this->flow_check_start_ms_ = 0;
       }
     }

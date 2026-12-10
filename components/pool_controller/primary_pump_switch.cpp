@@ -17,7 +17,7 @@ void PrimaryPumpSwitch::add_auxiliary_pump_(AuxiliaryPumpSwitch *aux_switch) {
 
 void PrimaryPumpSwitch::write_state(bool state) {
   if (state && this->is_disabled()) {
-    ESP_LOGD(TAG, "'%s' turn-on blocked — disable-pumps sensor is active", this->get_name().c_str());
+    ESP_LOGD(TAG, "'%s' turn-on blocked — disable-pumps sensor is active", LOG_STR_ARG(this->get_log_name()));
     this->publish_state(false);
     return;
   }
