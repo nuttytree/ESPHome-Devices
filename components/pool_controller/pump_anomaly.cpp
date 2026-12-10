@@ -30,7 +30,8 @@ void PumpSwitch::reset_anomaly_baseline() {
   // deliberately left alone; it is shared with heater and auxiliary-pump sequencing.
   this->awaiting_fresh_start_ = true;
   this->anomaly_pref_.save(&this->anomaly_baseline_);
-  ESP_LOGI(TAG, "'%s' anomaly baseline reset; capture begins at the next pump start", this->get_name().c_str());
+  ESP_LOGI(TAG, "'%s' anomaly baseline reset; capture begins at the next pump start",
+           LOG_STR_ARG(this->get_log_name()));
 #endif
 }
 
@@ -71,8 +72,8 @@ void PumpSwitch::tick_anomaly_() {
     return;
 
   const uint64_t run_ms = millis_64() - this->turned_on_ms_;
-  ESP_LOGD(TAG, "'%s' tick_anomaly_: run_ms=%" PRIu64 " turned_on_ms_=%" PRIu64, this->get_name().c_str(), run_ms,
-           this->turned_on_ms_);
+  ESP_LOGD(TAG, "'%s' tick_anomaly_: run_ms=%" PRIu64 " turned_on_ms_=%" PRIu64, LOG_STR_ARG(this->get_log_name()),
+           run_ms, this->turned_on_ms_);
   const bool in_startup = (run_ms < ANOMALY_STARTUP_WINDOW_MS);
 
   if (in_startup) {
@@ -95,7 +96,7 @@ void PumpSwitch::tick_anomaly_() {
       // ever moving water, or the readings gapped and the window went partly unobserved.
       // Discard it rather than averaging it into the startup reference.
       ESP_LOGW(
-          TAG, "'%s' startup peak %.3fA discarded: %s", this->get_name().c_str(), this->startup_peak_current_,
+          TAG, "'%s' startup peak %.3fA discarded: %s", LOG_STR_ARG(this->get_log_name()), this->startup_peak_current_,
           this->run_current_gap_ ? "current readings went stale during startup" : "no flow established during startup");
     }
   }
@@ -129,8 +130,8 @@ void PumpSwitch::tick_anomaly_() {
     if (this->sample_count_ >= this->learning_samples_) {
       this->baseline_locked_ = true;
       this->anomaly_pref_.save(&this->anomaly_baseline_);
-      ESP_LOGI(TAG, "'%s' anomaly baseline locked at %.3fA after %" PRIu32 " samples", this->get_name().c_str(),
-               this->anomaly_baseline_.steady_state, this->sample_count_);
+      ESP_LOGI(TAG, "'%s' anomaly baseline locked at %.3fA after %" PRIu32 " samples",
+               LOG_STR_ARG(this->get_log_name()), this->anomaly_baseline_.steady_state, this->sample_count_);
     }
     return;
   }
@@ -230,7 +231,7 @@ void PumpSwitch::fire_anomaly_(const std::string &reason) {
   if (now - this->last_anomaly_ms_ < ANOMALY_COOLDOWN_MS)
     return;
   this->last_anomaly_ms_ = now;
-  ESP_LOGW(TAG, "'%s' pump anomaly: %s (baseline=%.3fA)", this->get_name().c_str(), reason.c_str(),
+  ESP_LOGW(TAG, "'%s' pump anomaly: %s (baseline=%.3fA)", LOG_STR_ARG(this->get_log_name()), reason.c_str(),
            this->anomaly_baseline_.steady_state);
   if (this->anomaly_trigger_ != nullptr)
     this->anomaly_trigger_->trigger(reason);

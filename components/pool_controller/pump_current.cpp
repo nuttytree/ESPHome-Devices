@@ -43,12 +43,12 @@ bool PumpSwitch::update_current_stale_(uint64_t now) {
 
   if (stale) {
     ESP_LOGW(TAG, "'%s' current sensor has not published for %" PRIu32 " ms — readings distrusted",
-             this->get_name().c_str(), this->current_timeout_ms_);
+             LOG_STR_ARG(this->get_log_name()), this->current_timeout_ms_);
     // A gap during a run means that run's startup window was not fully observed.
     if (this->runtime_start_ms_ != 0)
       this->run_current_gap_ = true;
   } else {
-    ESP_LOGI(TAG, "'%s' current sensor is publishing again", this->get_name().c_str());
+    ESP_LOGI(TAG, "'%s' current sensor is publishing again", LOG_STR_ARG(this->get_log_name()));
     // The first reading back is a step change from a value that was frozen, possibly for a long
     // time. Fed into the detector as-is it is a huge apparent deviation: the spread EWMA spikes
     // past the variance threshold and the flag chatters while it re-converges. Clear both the
@@ -79,9 +79,9 @@ void PumpSwitch::update_current_sensor_(uint64_t now) {
     if (!std::isnan(current)) {
       const bool motor_running = this->state && (current >= this->current_on_threshold_);
       if (motor_running != this->motor_running_) {
-        ESP_LOGD(TAG, "'%s' motor running state: %s (output=%s, %.3fA %s %.3fA threshold)", this->get_name().c_str(),
-                 motor_running ? "YES" : "NO", this->state ? "ON" : "OFF", current, motor_running ? ">=" : "<",
-                 this->current_on_threshold_);
+        ESP_LOGD(TAG, "'%s' motor running state: %s (output=%s, %.3fA %s %.3fA threshold)",
+                 LOG_STR_ARG(this->get_log_name()), motor_running ? "YES" : "NO", this->state ? "ON" : "OFF", current,
+                 motor_running ? ">=" : "<", this->current_on_threshold_);
         this->motor_running_ = motor_running;
         // Anchor the anomaly startup window to electrical turn-on. Only stamped when it is still
         // 0 (this run hasn't been confirmed running yet), so regaining sight of a motor that
