@@ -34,6 +34,11 @@ climate::ClimateAction action_from_operating_mode(const std::string &state) {
 }  // namespace
 
 void EcoNetZoneControl::setup() {
+#ifdef USE_SWITCH
+  if (this->idle_fan_control_switch_ != nullptr)
+    this->idle_fan_control_switch_->restore(this->idle_fan_control_);
+#endif
+
   // Locate primary zone pointer now that zones_ vector is fully populated
   for (auto &zone : this->zones_) {
     if (zone.is_primary) {
@@ -180,6 +185,9 @@ void EcoNetZoneControl::dump_config() {
     for (const auto &entry : this->fan_modes_)
       ESP_LOGCONFIG(TAG, "    min_delta >= %.1f°C -> enum %u", entry.minimum_temperature_delta, entry.id);
   }
+#ifdef USE_SWITCH
+  LOG_SWITCH("  ", "Idle Fan Control Switch", this->idle_fan_control_switch_);
+#endif
 }
 
 climate::ClimateTraits EcoNetZoneControl::traits() {
@@ -346,11 +354,7 @@ void EcoNetZoneControl::update_current_action_() {
   if ((this->action == climate::CLIMATE_ACTION_IDLE || this->action == climate::CLIMATE_ACTION_FAN) &&
       new_action != climate::CLIMATE_ACTION_IDLE && new_action != climate::CLIMATE_ACTION_FAN) {
     ESP_LOGD(TAG, "Exiting idle/fan state — resetting fan zone lock");
-    this->locked_min_zone_ = nullptr;
-    this->locked_max_zone_ = nullptr;
-    this->zone_lock_until_ = 0;
-    this->last_fan_mode_ = 0xFF;
-    this->fan_mode_lock_until_ = 0;
+    this->reset_fan_locks_();
   }
 
   // Reset fan mode debounce when entering idle/fan from an active state so the
@@ -370,6 +374,24 @@ void EcoNetZoneControl::update_current_action_() {
   this->publish_state();
 }
 
+void EcoNetZoneControl::set_idle_fan_control(bool enabled) {
+  if (enabled == this->idle_fan_control_)
+    return;
+  ESP_LOGD(TAG, "Idle fan control %s", enabled ? "enabled" : "disabled");
+  this->idle_fan_control_ = enabled;
+  // Don't make a manual change wait out a lock left over from before the switch was toggled
+  this->reset_fan_locks_();
+  this->update_zone_fan_mode_();
+}
+
+void EcoNetZoneControl::reset_fan_locks_() {
+  this->locked_min_zone_ = nullptr;
+  this->locked_max_zone_ = nullptr;
+  this->zone_lock_until_ = 0;
+  this->last_fan_mode_ = 0xFF;
+  this->fan_mode_lock_until_ = 0;
+}
+
 void EcoNetZoneControl::update_zone_fan_mode_() {
   if (this->action == climate::CLIMATE_ACTION_OFF)
     return;
@@ -384,12 +406,13 @@ void EcoNetZoneControl::update_zone_fan_mode_() {
 
   // For IDLE and FAN: calculate a target speed from the temp spread,
   // apply it only to the hottest and coldest zones, and leave the rest on automatic.
-  // For any other active action: all zones use automatic.
+  // For any other active action, or with idle fan control disabled: all zones use automatic.
   uint8_t fan_mode = this->automatic_fan_mode_;
   const EconetZone *min_zone = nullptr;
   const EconetZone *max_zone = nullptr;
 
-  if (this->action == climate::CLIMATE_ACTION_IDLE || this->action == climate::CLIMATE_ACTION_FAN) {
+  if (this->idle_fan_control_ &&
+      (this->action == climate::CLIMATE_ACTION_IDLE || this->action == climate::CLIMATE_ACTION_FAN)) {
     // Zone lock: once zones are assigned, keep them for 15 minutes to prevent flip-flopping.
     // Speed adjustments still happen freely; only the zone selection is frozen.
     uint64_t now = millis_64();

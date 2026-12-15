@@ -13,6 +13,7 @@ import esphome.config_validation as cv
 
 DEPENDENCIES = ["econet"]
 
+CONF_ECONET_ZONE_CONTROL_ID = "econet_zone_control_id"
 CONF_OPERATING_MODE_DATAPOINT = "operating_mode_datapoint"
 CONF_MODE_DATAPOINT = "mode_datapoint"
 CONF_MODES = "modes"

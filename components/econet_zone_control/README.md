@@ -78,3 +78,18 @@ climate:
 * **fan_mode_datapoint** (Optional, string, default: ""): Econet enum datapoint for fan mode when following a schedule (e.g. `STAT_FAN`).
 * **fan_mode_no_schedule_datapoint** (Optional, string, default: ""): Econet enum datapoint for fan mode when not following a schedule (e.g. `STATNFAN`). Both `fan_mode_datapoint` and `fan_mode_no_schedule_datapoint` are written simultaneously to ensure the setting takes effect regardless of schedule state.
 * **current_humidity_datapoint** (Optional, string, default: ""): Econet datapoint for current humidity (%). Averaged across all zones. Omit to disable humidity reporting.
+
+## Idle Fan Control Switch
+An optional switch turns the idle fan speed logic on and off. While it is on (or if no switch is configured) the component runs the hottest and coldest zones at the speeds from `fan_modes` when not actively heating or cooling. While it is off all zones are left on `automatic_fan_mode`. Heating and cooling always use `automatic_fan_mode`, and setpoint syncing between zones is not affected by the switch.
+
+```yaml
+switch:
+  - platform: econet_zone_control
+    name: Idle Fan Control
+```
+
+Toggling the switch takes effect right away, ignoring any active 15 minute zone lock or 5 minute fan speed lock. The exception is when the thermostat mode is `off`: the component doesn't write fan modes then, so the change is applied when the thermostat is next turned on.
+
+### Configuration Variables
+* **econet_zone_control_id** (Optional, [ID](https://esphome.io/guides/configuration-types#config-id)): The ID of the `econet_zone_control` climate to control. Only needed if there is more than one.
+* All other options from the [ESPHome Switch component](https://esphome.io/components/switch/). `restore_mode` defaults to `RESTORE_DEFAULT_ON`, so the last state survives a reboot and the switch starts out on.
