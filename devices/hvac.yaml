@@ -76,6 +76,10 @@ climate:
         current_temperature: 0.1°F
         target_temperature: 1°F
 
+switch:
+  - platform: econet_zone_control
+    name: Idle Fan Control
+
 sensor:
   - id: !extend thermostat_current_humidity
     internal: true

@@ -3,8 +3,12 @@
 #include <vector>
 
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/econet/econet.h"
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
 namespace esphome::econet_zone_control {
 
@@ -35,6 +39,10 @@ struct EconetZone {
 };
 
 class EcoNetZoneControl : public climate::Climate, public Component, public econet::EconetClient {
+#ifdef USE_SWITCH
+  SUB_SWITCH(idle_fan_control)
+#endif
+
  public:
   void add_zone(int8_t request_mod, uint32_t src_adr, bool is_primary) {
     zones_.push_back({request_mod, src_adr, is_primary});
@@ -52,6 +60,10 @@ class EcoNetZoneControl : public climate::Climate, public Component, public econ
   void set_fan_mode_no_schedule_id(const char *id) { fan_mode_no_schedule_id_ = id; }
   void set_current_humidity_id(const char *id) { current_humidity_id_ = id; }
 
+  /// Enable or disable running the fans at the configured speeds while idle. When disabled every
+  /// zone is left on the automatic fan mode.
+  void set_idle_fan_control(bool enabled);
+
   void setup() override;
   void dump_config() override;
 
@@ -65,6 +77,8 @@ class EcoNetZoneControl : public climate::Climate, public Component, public econ
   void update_current_action_();
   // Called by update_zones_
   void update_zone_fan_mode_();
+  // Forget the locked zones and fan speed so the next update evaluates and writes immediately
+  void reset_fan_locks_();
 
   // Pointer to primary zone — set in setup() after zones_ vector is finalized
   EconetZone *primary_zone_{nullptr};
@@ -72,6 +86,7 @@ class EcoNetZoneControl : public climate::Climate, public Component, public econ
   /// What the operating mode datapoint last reported, classified as it arrived.
   climate::ClimateAction operating_mode_action_{climate::CLIMATE_ACTION_IDLE};
   uint8_t automatic_fan_mode_{0};
+  bool idle_fan_control_{true};  ///< False = leave all zones on automatic while idle.
   std::vector<FanModeEntry> fan_modes_;
   std::vector<ModeEntry> modes_;
   const char *current_temperature_id_{nullptr};
