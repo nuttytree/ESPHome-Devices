@@ -66,7 +66,7 @@ sensor:
     accuracy_decimals: 1
     update_interval: never
     lambda: |-
-      return id(shower_light).current_values.is_on() ? 11.5 : 0.0;
+      return id(shower_light).current_values.is_on() ? 14.0 : 0.0;
     filters:
       - heartbeat:
           period: 10s
@@ -80,7 +80,7 @@ sensor:
     accuracy_decimals: 1
     update_interval: never
     lambda: |-
-      return id(heater).state ? 500.0 : 0.0;
+      return id(heater).state ? 510.0 : 0.0;
     filters:
       - heartbeat:
           period: 10s
