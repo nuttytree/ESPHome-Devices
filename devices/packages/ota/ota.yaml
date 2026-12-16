@@ -1,3 +1,5 @@
 ota:
   - platform: esphome
     id: esphome_ota
+    # Refuse plaintext uploads. With no key here the device uses its API encryption key.
+    encryption:

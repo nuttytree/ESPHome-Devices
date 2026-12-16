@@ -119,7 +119,7 @@ jobs:
       # so the components here are held to the same C++ rules. Pinned because a
       # new clang-tidy adds checks, which would fail unrelated PRs.
       - name: Install clang-tidy
-        run: pip install clang-tidy==22.1.8
+        run: pip install clang-tidy==23.1.4
       - name: Register clang-tidy problem matcher
         run: echo "::add-matcher::.github/workflows/matchers/clang-tidy.json"
       - name: Run clang-tidy on the components ${{ matrix.device }} builds

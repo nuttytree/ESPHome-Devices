@@ -1,10 +1,11 @@
 import esphome.codegen as cg
 from esphome.components import sensor, water_heater
+from esphome.components.const import CONF_TEMPERATURE_SENSOR
 import esphome.config_validation as cv
 from esphome.const import CONF_MAX_TEMPERATURE, CONF_MIN_TEMPERATURE
+from esphome.types import ConfigType
 
 CONF_SOURCE_WATER_HEATER = "source_water_heater"
-CONF_TEMPERATURE_SENSOR = "temperature_sensor"
 CONF_TEMPERATURE_SENSOR_OFFSET = "temperature_sensor_offset"
 CONF_DEAD_BAND = "dead_band"
 CONF_OVER_RUN = "over_run"
@@ -35,7 +36,7 @@ HighTempWaterHeater = high_temp_water_heater_ns.class_(
 )
 
 
-def _validate_config(config):
+def _validate_config(config: ConfigType) -> ConfigType:
     if (
         CONF_TEMPERATURE_SENSOR in config
         and CONF_TEMPERATURE_SENSOR_OFFSET not in config
@@ -94,7 +95,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     var = await water_heater.new_water_heater(config)
     await cg.register_component(var, config)
 

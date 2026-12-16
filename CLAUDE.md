@@ -36,7 +36,7 @@ the build's idedata). It takes the name of a *compiled* device config and checks
 components that device built, with that device's defines:
 
 ```
-pip install clang-tidy==22.1.8       # the version CI pins
+pip install clang-tidy==23.1.4       # the version CI pins
 python scripts/clang_tidy.py pool             # every component in that build
 python scripts/clang_tidy.py pool pump_flow   # only files matching a regex
 python scripts/clang_tidy.py pool --fix       # apply fix-its (runs serially)

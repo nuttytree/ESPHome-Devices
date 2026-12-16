@@ -13,16 +13,14 @@ void PumpSwitch::set_flow_loss_(bool latched) {
   if (latched == this->flow_loss_latched_)
     return;
   this->flow_loss_latched_ = latched;
-  if (this->flow_loss_sensor_ != nullptr)
-    this->flow_loss_sensor_->publish_state(latched);
+  PUBLISH_STATE(this->flow_loss_binary_sensor_, latched);
 }
 
 void PumpSwitch::set_unexpected_flow_(bool detected) {
   if (detected == this->unexpected_flow_detected_)
     return;
   this->unexpected_flow_detected_ = detected;
-  if (this->unexpected_flow_sensor_ != nullptr)
-    this->unexpected_flow_sensor_->publish_state(detected);
+  PUBLISH_STATE(this->unexpected_flow_binary_sensor_, detected);
 }
 
 // Whenever a flow sensor is configured it owns runtime accounting, current sensor or not.
@@ -34,8 +32,8 @@ void PumpSwitch::update_flow_based_runtime_(uint64_t now) {
   if (flow_running == this->flow_running_)
     return;
 
-  ESP_LOGD(TAG, "'%s' flow running state: %s (output=%s)", LOG_STR_ARG(this->get_log_name()),
-           flow_running ? "YES" : "NO", this->state ? "ON" : "OFF");
+  ESP_LOGD(TAG, "'%s' flow running state: %s (output=%s)", LOG_STR_ARG(this->get_log_name()), YESNO(flow_running),
+           ONOFF(this->state));
   this->flow_running_ = flow_running;
   // With no current sensor, flow is also the only evidence the motor is turning, so it has to
   // anchor the turn-on timestamp as well. When current is available it does that job instead,
@@ -96,16 +94,10 @@ void PumpSwitch::update_flow_watchdogs_(uint64_t now) {
   }
 }
 
-void PumpUnexpectedFlowBinarySensor::setup() {
-  Component::setup();
-  this->publish_initial_state(false);
-}
+void PumpUnexpectedFlowBinarySensor::setup() { this->publish_initial_state(false); }
 
 #ifdef USE_SENSOR
-void PumpFlowLossBinarySensor::setup() {
-  Component::setup();
-  this->publish_initial_state(false);
-}
+void PumpFlowLossBinarySensor::setup() { this->publish_initial_state(false); }
 #endif  // USE_SENSOR
 
 }  // namespace esphome::pool_controller

@@ -6,7 +6,7 @@
 
 namespace esphome::high_temp_water_heater {
 
-class HighTempWaterHeater : public water_heater::WaterHeater, public Component {
+class HighTempWaterHeater final : public water_heater::WaterHeater, public Component {
  public:
   float get_setup_priority() const override { return setup_priority::LATE; }
   void set_source_water_heater(water_heater::WaterHeater *source) { this->source_ = source; }
@@ -34,7 +34,6 @@ class HighTempWaterHeater : public water_heater::WaterHeater, public Component {
 
   water_heater::WaterHeater *source_{nullptr};
   sensor::Sensor *temperature_sensor_{nullptr};
-  bool temperature_sensor_is_fahrenheit_{false};
   float temperature_sensor_offset_{0.0f};
   float dead_band_{5.0f};
   float over_run_{0.0f};
@@ -42,6 +41,7 @@ class HighTempWaterHeater : public water_heater::WaterHeater, public Component {
   float max_temperature_{65.0f};
   float target_temperature_step_{1.0f};
   float monitored_temp_{NAN};
+  bool temperature_sensor_is_fahrenheit_{false};
   bool heating_active_{false};
 };
 

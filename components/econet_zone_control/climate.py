@@ -10,6 +10,8 @@ from esphome.components.econet import (
     request_mod as econet_request_mod,
 )
 import esphome.config_validation as cv
+from esphome.const import CONF_FAN_MODE
+from esphome.types import ConfigType
 
 DEPENDENCIES = ["econet"]
 
@@ -21,7 +23,6 @@ CONF_ZONES = "zones"
 CONF_IS_PRIMARY = "is_primary"
 CONF_AUTOMATIC_FAN_MODE = "automatic_fan_mode"
 CONF_FAN_MODES = "fan_modes"
-CONF_FAN_MODE = "fan_mode"
 CONF_MINIMUM_TEMPERATURE_DELTA = "minimum_temperature_delta"
 CONF_CURRENT_TEMPERATURE_DATAPOINT = "current_temperature_datapoint"
 CONF_TARGET_TEMPERATURE_LOW_DATAPOINT = "target_temperature_low_datapoint"
@@ -31,7 +32,7 @@ CONF_FAN_MODE_NO_SCHEDULE_DATAPOINT = "fan_mode_no_schedule_datapoint"
 CONF_CURRENT_HUMIDITY_DATAPOINT = "current_humidity_datapoint"
 
 
-def ensure_climate_mode_map(value):
+def ensure_climate_mode_map(value: ConfigType) -> ConfigType:
     cv.check_not_templatable(value)
     options_map_schema = cv.Schema({cv.uint8_t: climate.validate_climate_mode})
     value = options_map_schema(value)
@@ -41,7 +42,7 @@ def ensure_climate_mode_map(value):
     return value
 
 
-def validate_zones(value):
+def validate_zones(value: list[ConfigType]) -> list[ConfigType]:
     primary_count = sum(1 for z in value if z.get(CONF_IS_PRIMARY, False))
     if primary_count != 1:
         raise cv.Invalid(
@@ -102,12 +103,11 @@ CONFIG_SCHEMA = (
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     var = await climate.new_climate(config)
     await cg.register_component(var, config)
 
-    paren = await cg.get_variable(config[CONF_ECONET_ID])
-    cg.add(var.set_econet_parent(paren))
+    await cg.add_variable(var.set_econet_parent, config[CONF_ECONET_ID])
     cg.add(var.set_request_mod(config[CONF_REQUEST_MOD]))
     cg.add(var.set_request_once(config[CONF_REQUEST_ONCE]))
     cg.add(var.set_src_adr(config[CONF_SRC_ADDRESS]))
@@ -119,6 +119,7 @@ async def to_code(config):
     for key, value in modes.items():
         cg.add(var.add_mode(key, value))
 
+    cg.add(var.init_zones(len(config[CONF_ZONES])))
     for zone_conf in config[CONF_ZONES]:
         cg.add(
             var.add_zone(
@@ -143,6 +144,7 @@ async def to_code(config):
 
     cg.add(var.set_automatic_fan_mode(config[CONF_AUTOMATIC_FAN_MODE]))
 
+    cg.add(var.init_fan_modes(len(config[CONF_FAN_MODES])))
     for entry in config[CONF_FAN_MODES]:
         cg.add(
             var.add_fan_mode(

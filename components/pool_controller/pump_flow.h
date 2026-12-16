@@ -9,24 +9,16 @@ namespace esphome::pool_controller {
 
 /// Problem sensor: latches true when the pump is shut down due to lost flow; only clears once
 /// the pump is on, current confirms the motor is running, and flow is detected again.
-class PumpFlowLossBinarySensor : public binary_sensor::BinarySensor, public Component {
+class PumpFlowLossBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void setup() override;
-  void set_pump(PumpSwitch *pump) { this->pump_ = pump; }
-
- protected:
-  PumpSwitch *pump_{nullptr};
 };
 
 /// Problem sensor: true when flow is detected while the pump is commanded off, debounced by
 /// flow_timeout to allow for residual flow immediately after shutdown.
-class PumpUnexpectedFlowBinarySensor : public binary_sensor::BinarySensor, public Component {
+class PumpUnexpectedFlowBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void setup() override;
-  void set_pump(PumpSwitch *pump) { this->pump_ = pump; }
-
- protected:
-  PumpSwitch *pump_{nullptr};
 };
 
 }  // namespace esphome::pool_controller

@@ -8,13 +8,9 @@
 namespace esphome::pool_controller {
 
 /// Problem sensor: true while the pump is commanded on but no current is detected.
-class PumpNoCurrentBinarySensor : public binary_sensor::BinarySensor, public Component {
+class PumpNoCurrentBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void setup() override;
-  void set_pump(PumpSwitch *pump) { this->pump_ = pump; }
-
- protected:
-  PumpSwitch *pump_{nullptr};
 };
 
 /// Problem sensor: true while the current sensor has stopped publishing.
@@ -24,13 +20,9 @@ class PumpNoCurrentBinarySensor : public binary_sensor::BinarySensor, public Com
 /// exactly like a pump that isn't drawing current. Everything downstream then acts on an hour-old
 /// number: the no-current sensor cries fault, runtime stops accumulating, and anomaly detection
 /// measures noise. This sensor makes the difference visible and gates those consumers.
-class PumpCurrentStaleBinarySensor : public binary_sensor::BinarySensor, public Component {
+class PumpCurrentStaleBinarySensor final : public binary_sensor::BinarySensor, public Component {
  public:
   void setup() override;
-  void set_pump(PumpSwitch *pump) { this->pump_ = pump; }
-
- protected:
-  PumpSwitch *pump_{nullptr};
 };
 
 }  // namespace esphome::pool_controller

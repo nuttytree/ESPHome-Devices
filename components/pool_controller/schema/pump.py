@@ -13,12 +13,14 @@ from esphome.components import (
 )
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_NAME,
     CONF_OUTPUT,
     DEVICE_CLASS_PROBLEM,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
+from esphome.core import TimePeriod
+from esphome.cpp_generator import MockObj
+from esphome.types import ConfigType
 
 from ..const import (
     CONF_ANOMALY_BASELINE_RESET_BUTTON,
@@ -89,7 +91,7 @@ DEFAULT_UNEXPECTED_FLOW_BINARY_SENSOR_PREFIX = (
 )
 
 
-def _validate_sensor_config(config):
+def _validate_sensor_config(config: ConfigType) -> ConfigType:
     """Require current_sensor when any feature that reads current is enabled."""
     needs_sensor = bool(config.get(CONF_ON_ANOMALY))
     if needs_sensor and CONF_CURRENT_SENSOR not in config:
@@ -226,13 +228,130 @@ AUX_PUMP_SCHEMA = cv.All(
 # ── Codegen helpers ────────────────────────────────────────────────────────────
 
 
-async def pump_to_code(var, pump_config, delay_ms, disable_sensor, rtc):
+def _named_conf(
+    pump_config: ConfigType, key: str, default_prefix: str, suffix: str
+) -> ConfigType:
+    """Return a child entity's config, naming it after the pump if it has no name."""
+    conf = pump_config[key]
+    if conf.get(CONF_NAME, "").startswith(default_prefix):
+        conf[CONF_NAME] = f"{pump_config[CONF_NAME]} {suffix}"
+    return conf
+
+
+async def _new_problem_sensor(
+    pump_config: ConfigType, key: str, default_prefix: str, suffix: str
+) -> MockObj:
+    """Create and register one of the pump's problem binary sensors."""
+    conf = _named_conf(pump_config, key, default_prefix, suffix)
+    var = await binary_sensor.new_binary_sensor(conf)
+    await cg.register_component(var, conf)
+    return var
+
+
+async def _current_to_code(var: MockObj, pump_config: ConfigType) -> None:
+    """Emit the current sensor and everything that depends on it."""
+    await cg.add_variable(var.set_current_sensor, pump_config[CONF_CURRENT_SENSOR])
+    cg.add(var.set_current_on_threshold(pump_config[CONF_CURRENT_ON_THRESHOLD]))
+    cg.add(var.set_current_timeout_ms(pump_config[CONF_CURRENT_TIMEOUT]))
+    cg.add(var.set_anomaly_threshold_pct(pump_config[CONF_ANOMALY_THRESHOLD_PCT]))
+    cg.add(var.set_learning_samples(pump_config[CONF_LEARNING_SAMPLES]))
+
+    switch_conf = _named_conf(
+        pump_config,
+        CONF_ANOMALY_DETECTION_SWITCH,
+        DEFAULT_ANOMALY_DETECTION_SWITCH_PREFIX,
+        "Anomaly Detection",
+    )
+    detection_switch = await esphome_switch.new_switch(switch_conf)
+    await cg.register_component(detection_switch, switch_conf)
+    cg.add(detection_switch.set_pump(var))
+
+    # The press is never refused: the capture rules (a complete run, and with a
+    # flow sensor, flow present) keep the new baseline clean, not the button.
+    reset_conf = _named_conf(
+        pump_config,
+        CONF_ANOMALY_BASELINE_RESET_BUTTON,
+        DEFAULT_ANOMALY_BASELINE_RESET_BUTTON_PREFIX,
+        "Reset Anomaly Baseline",
+    )
+    buttons = button.sub_buttons(pump_config, parent=var)
+    await buttons.create(reset_conf, None, apply="reset_anomaly_baseline()")
+
+    status_sensor = await _new_problem_sensor(
+        pump_config,
+        CONF_ANOMALY_STATUS_BINARY_SENSOR,
+        DEFAULT_ANOMALY_STATUS_BINARY_SENSOR_PREFIX,
+        "Anomaly Status",
+    )
+    cg.add(var.set_anomaly_status_binary_sensor(status_sensor))
+
+    reason_conf = _named_conf(
+        pump_config,
+        CONF_ANOMALY_REASON_TEXT_SENSOR,
+        DEFAULT_ANOMALY_REASON_TEXT_SENSOR_PREFIX,
+        "Anomaly Reason",
+    )
+    reason_sensor = await text_sensor.new_text_sensor(reason_conf)
+    await cg.register_component(reason_sensor, reason_conf)
+    cg.add(var.set_anomaly_reason_text_sensor(reason_sensor))
+
+    for conf in pump_config.get(CONF_ON_ANOMALY, []):
+        await automation.build_callback_automation(
+            var, "add_on_anomaly_callback", [(cg.StringRef, "x")], conf
+        )
+
+    no_current_sensor = await _new_problem_sensor(
+        pump_config,
+        CONF_NO_CURRENT_BINARY_SENSOR,
+        DEFAULT_NO_CURRENT_BINARY_SENSOR_PREFIX,
+        "No Current",
+    )
+    cg.add(var.set_no_current_binary_sensor(no_current_sensor))
+
+    stale_sensor = await _new_problem_sensor(
+        pump_config,
+        CONF_CURRENT_STALE_BINARY_SENSOR,
+        DEFAULT_CURRENT_STALE_BINARY_SENSOR_PREFIX,
+        "Current Sensor Stale",
+    )
+    cg.add(var.set_current_stale_binary_sensor(stale_sensor))
+
+
+async def _flow_to_code(var: MockObj, pump_config: ConfigType) -> None:
+    """Emit the flow sensor and its problem sensors."""
+    await cg.add_variable(var.set_flow_sensor, pump_config[CONF_FLOW_SENSOR])
+    cg.add(var.set_flow_timeout_ms(pump_config[CONF_FLOW_TIMEOUT]))
+
+    unexpected_flow_sensor = await _new_problem_sensor(
+        pump_config,
+        CONF_UNEXPECTED_FLOW_BINARY_SENSOR,
+        DEFAULT_UNEXPECTED_FLOW_BINARY_SENSOR_PREFIX,
+        "Unexpected Flow",
+    )
+    cg.add(var.set_unexpected_flow_binary_sensor(unexpected_flow_sensor))
+
+    if CONF_CURRENT_SENSOR in pump_config:
+        flow_loss_sensor = await _new_problem_sensor(
+            pump_config,
+            CONF_FLOW_LOSS_BINARY_SENSOR,
+            DEFAULT_FLOW_LOSS_BINARY_SENSOR_PREFIX,
+            "Flow Loss",
+        )
+        cg.add(var.set_flow_loss_binary_sensor(flow_loss_sensor))
+
+
+async def pump_to_code(
+    var: MockObj,
+    pump_config: ConfigType,
+    delay_ms: TimePeriod,
+    disable_sensor: MockObj | None,
+    rtc: MockObj,
+) -> None:
     """Register a pump switch and emit all its configuration calls."""
     await esphome_switch.register_switch(var, pump_config)
     await cg.register_component(var, pump_config)
 
-    out = await cg.get_variable(pump_config[CONF_OUTPUT])
-    cg.add(var.set_output(out))
+    await cg.add_variable(var.set_output, pump_config[CONF_OUTPUT])
     cg.add(var.set_rtc(rtc))
     cg.add(var.set_sequence_delay(delay_ms))
 
@@ -252,119 +371,18 @@ async def pump_to_code(var, pump_config, delay_ms, disable_sensor, rtc):
             )
 
     if CONF_CURRENT_SENSOR in pump_config:
-        current_sens = await cg.get_variable(pump_config[CONF_CURRENT_SENSOR])
-        cg.add(var.set_current_sensor(current_sens))
-        cg.add(var.set_current_on_threshold(pump_config[CONF_CURRENT_ON_THRESHOLD]))
-
-        diag_conf = pump_config[CONF_ANOMALY_DETECTION_SWITCH]
-        if diag_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_ANOMALY_DETECTION_SWITCH_PREFIX
-        ):
-            diag_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} Anomaly Detection"
-        diag = cg.new_Pvariable(diag_conf[CONF_ID])
-        await esphome_switch.register_switch(diag, diag_conf)
-        await cg.register_component(diag, diag_conf)
-        cg.add(diag.set_pump(var))
-
-        if CONF_ANOMALY_BASELINE_RESET_BUTTON in pump_config:
-            reset_conf = pump_config[CONF_ANOMALY_BASELINE_RESET_BUTTON]
-            if reset_conf.get(CONF_NAME, "").startswith(
-                DEFAULT_ANOMALY_BASELINE_RESET_BUTTON_PREFIX
-            ):
-                reset_conf[CONF_NAME] = (
-                    f"{pump_config[CONF_NAME]} Reset Anomaly Baseline"
-                )
-            # The press is never refused: the capture rules (a complete run, and with a
-            # flow sensor, flow present) keep the new baseline clean, not the button.
-            buttons = button.sub_buttons(pump_config, parent=var)
-            await buttons.create(reset_conf, None, apply="reset_anomaly_baseline()")
-
-        status_conf = pump_config[CONF_ANOMALY_STATUS_BINARY_SENSOR]
-        if status_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_ANOMALY_STATUS_BINARY_SENSOR_PREFIX
-        ):
-            status_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} Anomaly Status"
-        status_sensor = cg.new_Pvariable(status_conf[CONF_ID])
-        await binary_sensor.register_binary_sensor(status_sensor, status_conf)
-        await cg.register_component(status_sensor, status_conf)
-        cg.add(var.set_anomaly_status_sensor(status_sensor))
-
-        reason_conf = pump_config[CONF_ANOMALY_REASON_TEXT_SENSOR]
-        if reason_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_ANOMALY_REASON_TEXT_SENSOR_PREFIX
-        ):
-            reason_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} Anomaly Reason"
-        reason_sensor = cg.new_Pvariable(reason_conf[CONF_ID])
-        await text_sensor.register_text_sensor(reason_sensor, reason_conf)
-        await cg.register_component(reason_sensor, reason_conf)
-        cg.add(var.set_anomaly_reason_sensor(reason_sensor))
-
-        cg.add(var.set_anomaly_threshold_pct(pump_config[CONF_ANOMALY_THRESHOLD_PCT]))
-        cg.add(var.set_learning_samples(pump_config[CONF_LEARNING_SAMPLES]))
-        for conf in pump_config.get(CONF_ON_ANOMALY, []):
-            await automation.build_callback_automation(
-                var, "add_on_anomaly_callback", [(cg.StringRef, "x")], conf
-            )
-
-        no_current_conf = pump_config[CONF_NO_CURRENT_BINARY_SENSOR]
-        if no_current_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_NO_CURRENT_BINARY_SENSOR_PREFIX
-        ):
-            no_current_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} No Current"
-        no_current_sensor = cg.new_Pvariable(no_current_conf[CONF_ID])
-        await binary_sensor.register_binary_sensor(no_current_sensor, no_current_conf)
-        await cg.register_component(no_current_sensor, no_current_conf)
-        cg.add(var.set_no_current_sensor(no_current_sensor))
-
-        cg.add(var.set_current_timeout_ms(pump_config[CONF_CURRENT_TIMEOUT]))
-
-        stale_conf = pump_config[CONF_CURRENT_STALE_BINARY_SENSOR]
-        if stale_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_CURRENT_STALE_BINARY_SENSOR_PREFIX
-        ):
-            stale_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} Current Sensor Stale"
-        stale_sensor = cg.new_Pvariable(stale_conf[CONF_ID])
-        await binary_sensor.register_binary_sensor(stale_sensor, stale_conf)
-        await cg.register_component(stale_sensor, stale_conf)
-        cg.add(var.set_current_stale_sensor(stale_sensor))
-
+        await _current_to_code(var, pump_config)
     if CONF_FLOW_SENSOR in pump_config:
-        flow_sens = await cg.get_variable(pump_config[CONF_FLOW_SENSOR])
-        cg.add(var.set_flow_sensor(flow_sens))
-        cg.add(var.set_flow_timeout_ms(pump_config[CONF_FLOW_TIMEOUT]))
-
-        unexpected_flow_conf = pump_config[CONF_UNEXPECTED_FLOW_BINARY_SENSOR]
-        if unexpected_flow_conf.get(CONF_NAME, "").startswith(
-            DEFAULT_UNEXPECTED_FLOW_BINARY_SENSOR_PREFIX
-        ):
-            unexpected_flow_conf[CONF_NAME] = (
-                f"{pump_config[CONF_NAME]} Unexpected Flow"
-            )
-        unexpected_flow_sensor = cg.new_Pvariable(unexpected_flow_conf[CONF_ID])
-        await binary_sensor.register_binary_sensor(
-            unexpected_flow_sensor, unexpected_flow_conf
-        )
-        await cg.register_component(unexpected_flow_sensor, unexpected_flow_conf)
-        cg.add(var.set_unexpected_flow_sensor(unexpected_flow_sensor))
-
-        if CONF_CURRENT_SENSOR in pump_config:
-            flow_loss_conf = pump_config[CONF_FLOW_LOSS_BINARY_SENSOR]
-            if flow_loss_conf.get(CONF_NAME, "").startswith(
-                DEFAULT_FLOW_LOSS_BINARY_SENSOR_PREFIX
-            ):
-                flow_loss_conf[CONF_NAME] = f"{pump_config[CONF_NAME]} Flow Loss"
-            flow_loss_sensor = cg.new_Pvariable(flow_loss_conf[CONF_ID])
-            await binary_sensor.register_binary_sensor(flow_loss_sensor, flow_loss_conf)
-            await cg.register_component(flow_loss_sensor, flow_loss_conf)
-            cg.add(var.set_flow_loss_sensor(flow_loss_sensor))
+        await _flow_to_code(var, pump_config)
 
 
-async def schedule_select_to_code(pump_var, pump_config, builtin_last_option):
+async def schedule_select_to_code(
+    pump_var: MockObj, pump_config: ConfigType, builtin_last_option: str
+) -> None:
     """Create and register the ScheduleSelect entity for a pump."""
     sel_conf = pump_config[CONF_SCHEDULE_SELECT]
     user_names = [s[CONF_NAME] for s in pump_config[CONF_SCHEDULES]]
     options = ["Off"] + user_names + [builtin_last_option]
-    sel = cg.new_Pvariable(sel_conf[CONF_ID])
-    await esphome_select.register_select(sel, sel_conf, options=options)
+    sel = await esphome_select.new_select(sel_conf, options=options)
     await cg.register_component(sel, sel_conf)
     cg.add(sel.set_pump_switch(pump_var))

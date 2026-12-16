@@ -26,11 +26,12 @@ void PumpSwitch::dump_config() { LOG_SWITCH("", "Pool Controller Pump", this); }
 
 void PumpSwitch::setup() {
   this->run_state_pref_ = this->make_entity_preference<PumpRunState>(RUN_STATE_PREF_VERSION);
-  if (!this->run_state_pref_.load(&this->saved_run_state_))
+  if (!this->run_state_pref_.load(&this->saved_run_state_)) {
     this->saved_run_state_ = PumpRunState();
-    // The snapshot is deliberately not applied here. Deciding whether it is still worth trusting
-    // needs a valid wall clock, which isn't available this early in boot, so PoolController calls
-    // restore_run_state_() once time is valid. Until then the pump behaves as if starting cold.
+  }
+  // The snapshot is deliberately not applied here. Deciding whether it is still worth trusting
+  // needs a valid wall clock, which isn't available this early in boot, so PoolController calls
+  // restore_run_state_() once time is valid. Until then the pump behaves as if starting cold.
 
 #ifdef USE_SENSOR
   if (this->current_sensor_ != nullptr) {
@@ -46,7 +47,7 @@ void PumpSwitch::setup() {
       this->baseline_locked_ = (this->sample_count_ >= this->learning_samples_);
       ESP_LOGD(TAG, "'%s' anomaly baseline restored: %.3fA (%s, %" PRIu32 " samples, %u startup runs)",
                LOG_STR_ARG(this->get_log_name()), this->anomaly_baseline_.steady_state,
-               this->baseline_locked_ ? "locked" : "learning", this->sample_count_,
+               this->baseline_locked_ ? LOG_STR_LITERAL("locked") : LOG_STR_LITERAL("learning"), this->sample_count_,
                this->anomaly_baseline_.startup_runs);
     }
   }
@@ -146,7 +147,8 @@ void PumpSwitch::restore_run_state_(const ESPTime &now, uint32_t max_age_s) {
 
   ESP_LOGI(TAG, "'%s' resumed from state %" PRIu32 "s old: runtime %" PRIu32 "s%s, may start in %" PRIu32 "s",
            LOG_STR_ARG(this->get_log_name()), age_s, this->runtime_seconds_,
-           (slot_hour == state.slot_hour) ? "" : " (new slot, reset)", remaining_ms / 1000);
+           (slot_hour == state.slot_hour) ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(" (new slot, reset)"),
+           remaining_ms / 1000);
 }
 
 void PumpSwitch::arm_new_run_() {
@@ -192,8 +194,7 @@ void PumpSwitch::set_anomaly_detected_(bool detected) {
   if (this->anomaly_detected_ == detected)
     return;
   this->anomaly_detected_ = detected;
-  if (this->anomaly_status_sensor_ != nullptr)
-    this->anomaly_status_sensor_->publish_state(detected);
+  PUBLISH_STATE(this->anomaly_status_binary_sensor_, detected);
 }
 
 const ScheduleRuntime *PumpSwitch::find_active_runtime_(uint16_t slot_start_minute, uint8_t day_of_week) const {

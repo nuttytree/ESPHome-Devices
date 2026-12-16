@@ -33,8 +33,8 @@ void PrimaryPumpSwitch::write_state(bool state) {
       this->pool_heater_->request_heater_off();
 
     bool any_aux_on = false;
-    for (auto *aux : auxiliary_pumps_) {
-      if (aux && aux->state) {
+    for (auto *aux : this->auxiliary_pumps_) {
+      if (aux->state) {
         aux->turn_off();
         any_aux_on = true;
       }

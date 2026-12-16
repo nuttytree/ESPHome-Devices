@@ -10,7 +10,7 @@ namespace esphome::pool_controller {
 // Forward declaration — full type visible via pump_switch.h in pool_heater.cpp.
 class PrimaryPumpSwitch;
 
-class PoolHeater : public water_heater::WaterHeater, public Component {
+class PoolHeater final : public water_heater::WaterHeater, public Component {
  public:
   float get_setup_priority() const override { return setup_priority::LATE; }
 

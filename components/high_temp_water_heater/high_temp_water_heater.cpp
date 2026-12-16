@@ -26,8 +26,9 @@ void HighTempWaterHeater::setup() {
     auto unit = this->temperature_sensor_->get_unit_of_measurement_ref();
     // "\xc2\xb0F" is the UTF-8 encoding of "°F"
     this->temperature_sensor_is_fahrenheit_ = (unit == "\xc2\xb0\x46");
-    ESP_LOGD(TAG, "Temperature sensor unit: '%s' — treating as %s", unit.c_str(),
-             this->temperature_sensor_is_fahrenheit_ ? "\xc2\xb0\x46" : "\xc2\xb0\x43");
+    ESP_LOGD(
+        TAG, "Temperature sensor unit: '%s' — treating as %s", unit.c_str(),
+        this->temperature_sensor_is_fahrenheit_ ? LOG_STR_LITERAL("\xc2\xb0\x46") : LOG_STR_LITERAL("\xc2\xb0\x43"));
   }
 
   // Initial sync before restoring state.
@@ -53,11 +54,15 @@ void HighTempWaterHeater::dump_config() {
   LOG_WATER_HEATER("", "High Temp Water Heater", this);
   ESP_LOGCONFIG(TAG, "  Source Water Heater: %s", LOG_STR_ARG(this->source_->get_log_name()));
   if (this->temperature_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Temperature Sensor: %s", LOG_STR_ARG(this->temperature_sensor_->get_log_name()));
-    ESP_LOGCONFIG(TAG, "  Temperature Sensor Offset: %.1f", this->temperature_sensor_offset_);
+    ESP_LOGCONFIG(TAG,
+                  "  Temperature Sensor: %s\n"
+                  "  Temperature Sensor Offset: %.1f",
+                  LOG_STR_ARG(this->temperature_sensor_->get_log_name()), this->temperature_sensor_offset_);
   }
-  ESP_LOGCONFIG(TAG, "  Dead Band: %.1f", this->dead_band_);
-  ESP_LOGCONFIG(TAG, "  Over Run: %.1f", this->over_run_);
+  ESP_LOGCONFIG(TAG,
+                "  Dead Band: %.1f\n"
+                "  Over Run: %.1f",
+                this->dead_band_, this->over_run_);
 }
 
 water_heater::WaterHeaterTraits HighTempWaterHeater::traits() {
@@ -73,14 +78,8 @@ water_heater::WaterHeaterTraits HighTempWaterHeater::traits() {
   traits.set_max_temperature(this->max_temperature_);
   traits.set_target_temperature_step(this->target_temperature_step_);
 
-  // Supported operation modes are mirrored from the source when available.
-  if (this->source_ != nullptr) {
-    traits.set_supported_modes(this->source_->get_traits().get_supported_modes());
-  } else {
-    traits.set_supported_modes({water_heater::WATER_HEATER_MODE_OFF, water_heater::WATER_HEATER_MODE_ECO,
-                                water_heater::WATER_HEATER_MODE_ELECTRIC, water_heater::WATER_HEATER_MODE_PERFORMANCE,
-                                water_heater::WATER_HEATER_MODE_HIGH_DEMAND});
-  }
+  // Supported operation modes are mirrored from the source.
+  traits.set_supported_modes(this->source_->get_traits().get_supported_modes());
 
   return traits;
 }
@@ -100,9 +99,6 @@ void HighTempWaterHeater::control(const water_heater::WaterHeaterCall &call) {
 }
 
 void HighTempWaterHeater::update_state_() {
-  if (this->source_ == nullptr)
-    return;
-
   bool changed = false;
 
   // If our target temperature hasn't been set yet (NaN), adopt the source's
@@ -143,9 +139,6 @@ void HighTempWaterHeater::update_state_() {
 }
 
 void HighTempWaterHeater::apply_control_() {
-  if (this->source_ == nullptr)
-    return;
-
   // Mirror away mode to child if it differs.
   if (this->is_away() != this->source_->is_away()) {
     auto call = this->source_->make_call();
@@ -158,7 +151,7 @@ void HighTempWaterHeater::apply_control_() {
   // forcing the source to OFF here would override any manually-set state and
   // prevent heating from ever starting once the values arrive.
   if (std::isnan(this->monitored_temp_) || std::isnan(this->target_temperature_)) {
-    ESP_LOGD(TAG, "apply_control_: waiting for values (monitored=%.1f, target=%.1f) — source untouched",
+    ESP_LOGV(TAG, "apply_control_: waiting for values (monitored=%.1f, target=%.1f) — source untouched",
              this->monitored_temp_, this->target_temperature_);
     return;
   }
@@ -171,7 +164,7 @@ void HighTempWaterHeater::apply_control_() {
   } else if (floats_equal(this->target_temperature_, this->source_->get_target_temperature())) {
     // Target temperatures match — the source can self-manage at its own setpoint,
     // so bypass bang-bang and simply mirror our mode directly to the child.
-    ESP_LOGD(TAG, "Target temperatures match (%.2f), mirroring mode directly to child", this->target_temperature_);
+    ESP_LOGV(TAG, "Target temperatures match (%.2f), mirroring mode directly to child", this->target_temperature_);
     this->heating_active_ = false;
     desired_child_mode = this->mode_;
   } else {
