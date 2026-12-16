@@ -7,6 +7,20 @@ substitutions:
 packages:
   device: !include ./packages/device_esp8266_wifi.yaml
 
+esphome:
+  areas:
+    - id: basement_bathroom
+      name: Basement Bathroom
+  devices:
+    - id: shower_light_device
+      name: Basement Shower Light
+      area_id: basement_bathroom
+      relation: child
+    - id: heater_device
+      name: Basement Bathroom Heater
+      area_id: basement_bathroom
+      relation: child
+
 binary_sensor:
   - platform: gpio
     id: light_button
@@ -28,7 +42,8 @@ binary_sensor:
 light:
   - platform: binary
     id: shower_light
-    name: Basement Shower Light
+    name: None
+    device_id: shower_light_device
     output: light_output
     on_turn_on:
       - component.update: shower_light_power
@@ -48,7 +63,8 @@ status_led:
 switch:
   - platform: gpio
     id: heater
-    name: Basement Bathroom Heater
+    name: None
+    device_id: heater_device
     icon: mdi:radiator
     pin: 4
     on_turn_on:
@@ -59,7 +75,8 @@ switch:
 sensor:
   - platform: template
     id: shower_light_power
-    name: Basement Shower Light Power
+    name: Power
+    device_id: shower_light_device
     unit_of_measurement: "W"
     device_class: power
     state_class: measurement
@@ -73,7 +90,8 @@ sensor:
           optimistic: true
   - platform: template
     id: heater_power
-    name: Basement Bathroom Heater Power
+    name: Power
+    device_id: heater_device
     unit_of_measurement: "W"
     device_class: power
     state_class: measurement
@@ -86,10 +104,12 @@ sensor:
           period: 10s
           optimistic: true
   - platform: total_daily_energy
-    name: Basement Shower Light
+    name: None
+    device_id: shower_light_device
     power_id: shower_light_power
     method: left
   - platform: total_daily_energy
-    name: Basement Bathroom Heater
+    name: None
+    device_id: heater_device
     power_id: heater_power
     method: left
