@@ -1,7 +1,9 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor, time
+from esphome.components.const import CONF_STATE_SAVE_INTERVAL
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_NAME, CONF_TIME_ID
+from esphome.types import ConfigType
 
 from .const import (
     CONF_AUXILIARY_PUMPS,
@@ -9,7 +11,6 @@ from .const import (
     CONF_MAX_RESUME_AGE,
     CONF_PRIMARY_PUMP,
     CONF_SEQUENCE_DELAY,
-    CONF_STATE_SAVE_INTERVAL,
 )
 from .schema.heater import CONF_POOL_HEATER, POOL_HEATER_SCHEMA, heater_to_code
 from .schema.pump import (
@@ -28,6 +29,7 @@ AUTO_LOAD = [
     "text_sensor",
     "water_heater",
 ]
+CODEOWNERS = ["@nuttytree"]
 DEPENDENCIES = ["time"]
 DOMAIN = "pool_controller"
 
@@ -53,7 +55,7 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 

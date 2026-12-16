@@ -18,16 +18,14 @@ void PumpSwitch::update_no_current_() {
   if (fault == this->no_current_detected_)
     return;
   this->no_current_detected_ = fault;
-  if (this->no_current_sensor_ != nullptr)
-    this->no_current_sensor_->publish_state(fault);
+  PUBLISH_STATE(this->no_current_binary_sensor_, fault);
 }
 
 void PumpSwitch::set_current_stale_(bool stale) {
   if (stale == this->current_stale_)
     return;
   this->current_stale_ = stale;
-  if (this->current_stale_sensor_ != nullptr)
-    this->current_stale_sensor_->publish_state(stale);
+  PUBLISH_STATE(this->current_stale_binary_sensor_, stale);
   // no_current is derived from staleness, so re-evaluate it on every transition.
   this->update_no_current_();
 }
@@ -80,8 +78,8 @@ void PumpSwitch::update_current_sensor_(uint64_t now) {
       const bool motor_running = this->state && (current >= this->current_on_threshold_);
       if (motor_running != this->motor_running_) {
         ESP_LOGD(TAG, "'%s' motor running state: %s (output=%s, %.3fA %s %.3fA threshold)",
-                 LOG_STR_ARG(this->get_log_name()), motor_running ? "YES" : "NO", this->state ? "ON" : "OFF", current,
-                 motor_running ? ">=" : "<", this->current_on_threshold_);
+                 LOG_STR_ARG(this->get_log_name()), YESNO(motor_running), ONOFF(this->state), current,
+                 motor_running ? LOG_STR_LITERAL(">=") : LOG_STR_LITERAL("<"), this->current_on_threshold_);
         this->motor_running_ = motor_running;
         // Anchor the anomaly startup window to electrical turn-on. Only stamped when it is still
         // 0 (this run hasn't been confirmed running yet), so regaining sight of a motor that
@@ -105,15 +103,9 @@ void PumpSwitch::update_current_sensor_(uint64_t now) {
   }
 }
 
-void PumpNoCurrentBinarySensor::setup() {
-  Component::setup();
-  this->publish_initial_state(false);
-}
+void PumpNoCurrentBinarySensor::setup() { this->publish_initial_state(false); }
 
-void PumpCurrentStaleBinarySensor::setup() {
-  Component::setup();
-  this->publish_initial_state(false);
-}
+void PumpCurrentStaleBinarySensor::setup() { this->publish_initial_state(false); }
 #endif  // USE_SENSOR
 
 }  // namespace esphome::pool_controller

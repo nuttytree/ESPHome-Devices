@@ -12,7 +12,6 @@ namespace esphome::pool_controller {
 ESPHOME_LOG_TAG(TAG, "pool_controller");
 
 void PoolController::setup() {
-  ESP_LOGCONFIG(TAG, "Setting up Pool Controller");
   if (this->disable_pumps_sensor_ != nullptr) {
     this->disable_pumps_sensor_->add_on_state_callback([this](bool state) {
       if (state) {

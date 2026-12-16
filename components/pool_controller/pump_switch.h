@@ -63,20 +63,36 @@ class PoolHeater;
 
 /// Base class for all pump switch types. Holds shared output and schedule state.
 class PumpSwitch : public switch_::Switch, public Component {
+  /// Problem sensor: latched true while the pump's current draw is anomalous.
+  SUB_BINARY_SENSOR(anomaly_status)
+  /// Optional text sensor publishing the reason string ("CURRENT_HIGH", "BASELINE_DRIFT", etc.)
+  /// of the most recent anomaly, so a single `on` state can be disambiguated.
+  SUB_TEXT_SENSOR(anomaly_reason)
+  /// Problem sensor: true while the pump is commanded on but no current is detected.
+  SUB_BINARY_SENSOR(no_current)
+  /// Problem sensor: true while the current sensor has stopped publishing.
+  SUB_BINARY_SENSOR(current_stale)
+  /// Problem sensor: latches true when the pump is shut down due to lost flow; only clears once
+  /// the pump is on, current confirms the motor is running, and flow is detected again.
+  SUB_BINARY_SENSOR(flow_loss)
+  /// Problem sensor: true when flow is detected while the pump is commanded off, debounced by
+  /// flow_timeout to allow for residual flow immediately after shutdown.
+  SUB_BINARY_SENSOR(unexpected_flow)
+
  public:
   void setup() override;
   void loop() override;
   void dump_config() override;
 
-  void set_output(output::BinaryOutput *output) { output_ = output; }
+  void set_output(output::BinaryOutput *output) { this->output_ = output; }
 
   /// Wall clock, used to timestamp persisted state so a restart can tell how long it was down.
   void set_rtc(time::RealTimeClock *rtc) { this->rtc_ = rtc; }
 
-  void add_schedule(const char *name) { schedules_.push_back({StringRef(name), {}}); }
+  void add_schedule(const char *name) { this->schedules_.push_back({StringRef(name), {}}); }
   void add_runtime_to_last_schedule(uint16_t start_minute, uint16_t end_minute, uint8_t minutes_per_hour,
                                     uint8_t days_of_week) {
-    schedules_.back().runtimes.push_back({start_minute, end_minute, minutes_per_hour, days_of_week});
+    this->schedules_.back().runtimes.push_back({start_minute, end_minute, minutes_per_hour, days_of_week});
   }
 
   /// Returns total pump runtime in seconds since the last hourly reset.
@@ -125,10 +141,6 @@ class PumpSwitch : public switch_::Switch, public Component {
   template<typename F> void add_on_anomaly_callback(F &&callback) {
     this->anomaly_callback_.add(std::forward<F>(callback));
   }
-  void set_anomaly_status_sensor(binary_sensor::BinarySensor *sensor) { this->anomaly_status_sensor_ = sensor; }
-  /// Optional text sensor publishing the reason string ("CURRENT_HIGH", "BASELINE_DRIFT", etc.)
-  /// of the most recent anomaly, so a single `on` state can be disambiguated.
-  void set_anomaly_reason_sensor(text_sensor::TextSensor *sensor) { this->anomaly_reason_sensor_ = sensor; }
   /// Discards the stored anomaly baseline and arms capture of a brand new one. Learning does
   /// not resume immediately: the next *complete* pump run — full startup window followed by
   /// steady state — is what gets captured, so the new baseline never inherits a partial view
@@ -138,13 +150,9 @@ class PumpSwitch : public switch_::Switch, public Component {
   // ── Current-based state ────────────────────────────────────────────────────
   /// Current threshold (amps) above which the pump is considered running. Default: 0.1 A.
   void set_current_on_threshold(float threshold) { this->current_on_threshold_ = threshold; }
-  /// Problem sensor: true while the pump is commanded on but no current is detected.
-  void set_no_current_sensor(binary_sensor::BinarySensor *sensor) { this->no_current_sensor_ = sensor; }
   /// How long the current sensor may go without publishing before its last value stops being
   /// treated as evidence. Default: 30 s.
   void set_current_timeout_ms(uint32_t ms) { this->current_timeout_ms_ = ms; }
-  /// Problem sensor: true while the current sensor has stopped publishing.
-  void set_current_stale_sensor(binary_sensor::BinarySensor *sensor) { this->current_stale_sensor_ = sensor; }
 
   /// Returns true while the current sensor's last value is too old to be trusted.
   bool is_current_stale() const { return this->current_stale_; }
@@ -154,12 +162,6 @@ class PumpSwitch : public switch_::Switch, public Component {
   void set_flow_sensor(binary_sensor::BinarySensor *sensor) { this->flow_sensor_ = sensor; }
   /// How long (ms) flow must be absent before the pump is shut down. Default: 2000 ms.
   void set_flow_timeout_ms(uint32_t ms) { this->flow_timeout_ms_ = ms; }
-  /// Problem sensor: latches true when the pump is shut down due to lost flow; only clears once
-  /// the pump is on, current confirms the motor is running, and flow is detected again.
-  void set_flow_loss_sensor(binary_sensor::BinarySensor *sensor) { this->flow_loss_sensor_ = sensor; }
-  /// Problem sensor: true when flow is detected while the pump is commanded off, debounced by
-  /// flow_timeout to allow for residual flow immediately after shutdown.
-  void set_unexpected_flow_sensor(binary_sensor::BinarySensor *sensor) { this->unexpected_flow_sensor_ = sensor; }
 
   /// Returns true when the Off schedule (index 0) is active.
   bool is_off_schedule() const { return this->active_schedule_idx_ == 0; }
@@ -229,17 +231,17 @@ class PumpSwitch : public switch_::Switch, public Component {
   /// Returns nullptr if no matching runtime exists or the active schedule is not a user schedule.
   const ScheduleRuntime *find_active_runtime_(uint16_t slot_start_minute, uint8_t day_of_week) const;
 
-  output::BinaryOutput *output_ = nullptr;
+  output::BinaryOutput *output_{nullptr};
   std::vector<Schedule> schedules_;
   time::RealTimeClock *rtc_{nullptr};  ///< Wall clock; timestamps persisted state.
 
-  size_t active_schedule_idx_{0};   ///< Index into schedules_ for the currently active schedule.
-  uint32_t runtime_seconds_ = 0;    ///< Accumulated runtime (seconds) since last hourly reset.
-  uint64_t runtime_start_ms_ = 0;   ///< millis_64() when pump last turned on; 0 when off.
-  uint64_t can_turn_on_at_ms_ = 0;  ///< millis_64() deadline before which the pump may not be started.
-  uint32_t last_off_utc_ = 0;       ///< Unix time the pump last stopped; 0 while running. Persisted.
-  uint64_t turned_on_ms_ = 0;       ///< millis_64() when pump last physically turned on; used for turn-on sequencing.
-  uint32_t sequence_delay_ms_ = 2000;  ///< Delay (ms) between primary and auxiliary pump state changes.
+  size_t active_schedule_idx_{0};     ///< Index into schedules_ for the currently active schedule.
+  uint32_t runtime_seconds_{0};       ///< Accumulated runtime (seconds) since last hourly reset.
+  uint64_t runtime_start_ms_{0};      ///< millis_64() when pump last turned on; 0 when off.
+  uint64_t can_turn_on_at_ms_{0};     ///< millis_64() deadline before which the pump may not be started.
+  uint32_t last_off_utc_{0};          ///< Unix time the pump last stopped; 0 while running. Persisted.
+  uint64_t turned_on_ms_{0};          ///< millis_64() when pump last physically turned on; used for turn-on sequencing.
+  uint32_t sequence_delay_ms_{2000};  ///< Delay (ms) between primary and auxiliary pump state changes.
   binary_sensor::BinarySensor *disable_pumps_sensor_{
       nullptr};                         ///< Optional sensor that turns off pumps and blocks turn-ons when active.
   ESPPreferenceObject run_state_pref_;  ///< Persists PumpRunState across reboots.
@@ -274,16 +276,13 @@ class PumpSwitch : public switch_::Switch, public Component {
   bool run_current_gap_{false};       ///< True if the current sensor went stale at any point during this run,
                                       ///< meaning its startup window was not fully observed.
   ESPPreferenceObject anomaly_pref_;  ///< Persists AnomalyBaseline across reboots.
-  binary_sensor::BinarySensor *anomaly_status_sensor_{nullptr};
-  text_sensor::TextSensor *anomaly_reason_sensor_{nullptr};  ///< Last anomaly reason string (diagnostic).
 
   // ── Current-based state fields ─────────────────────────────────────────────
   /// When a current sensor is configured, the published state still reflects the output
   /// command, but runtime is only accumulated while current confirms the motor is running.
   float current_on_threshold_{0.1f};  ///< Amps above which motor is considered running. Default: 0.1 A.
   bool motor_running_{false};         ///< True while current confirms the motor is actually drawing current.
-  binary_sensor::BinarySensor *no_current_sensor_{nullptr};  ///< Problem sensor: on but no current detected.
-  bool no_current_detected_{false};                          ///< Last published state of no_current_sensor_.
+  bool no_current_detected_{false};   ///< Last published state of no_current_binary_sensor_.
 
   /// Staleness watchdog. An ESPHome sensor holds its last value indefinitely when its source
   /// stops responding, so "0 A" from a dead meter is byte-identical to a pump that genuinely
@@ -291,8 +290,7 @@ class PumpSwitch : public switch_::Switch, public Component {
   /// them apart, so every consumer of current can stop acting on a value that is no longer real.
   uint32_t current_timeout_ms_{30000};  ///< Silence after which the current reading is distrusted.
   uint64_t last_current_update_ms_{0};  ///< millis_64() of the last publish from the current sensor.
-  bool current_stale_{false};           ///< Last published state of current_stale_sensor_.
-  binary_sensor::BinarySensor *current_stale_sensor_{nullptr};  ///< Problem sensor: current sensor gone quiet.
+  bool current_stale_{false};           ///< Last published state of current_stale_binary_sensor_.
 
   /// Sets (or clears) the stale-current problem sensor and re-evaluates what depends on it.
   void set_current_stale_(bool stale);
@@ -311,10 +309,8 @@ class PumpSwitch : public switch_::Switch, public Component {
   uint32_t flow_timeout_ms_{2000};                     ///< Ms of absent flow before shutdown. Default: 2 s.
   uint64_t flow_check_start_ms_{0};  ///< millis_64() when no-flow condition first detected; 0 if clear.
   bool flow_running_{false};         ///< True while flow confirms the pump is running (used when no current sensor).
-  binary_sensor::BinarySensor *flow_loss_sensor_{nullptr};        ///< Problem sensor: latched flow-loss shutdown.
-  bool flow_loss_latched_{false};                                 ///< Last published state of flow_loss_sensor_.
-  binary_sensor::BinarySensor *unexpected_flow_sensor_{nullptr};  ///< Problem sensor: flow detected while off.
-  bool unexpected_flow_detected_{false};                          ///< Last published state of unexpected_flow_sensor_.
+  bool flow_loss_latched_{false};    ///< Last published state of flow_loss_binary_sensor_.
+  bool unexpected_flow_detected_{false};        ///< Last published state of unexpected_flow_binary_sensor_.
   uint64_t unexpected_flow_check_start_ms_{0};  ///< millis_64() when unexpected flow first detected; 0 if clear.
 
   /// Returns true when a flow sensor is configured for this pump.
@@ -359,7 +355,7 @@ class PumpSwitch : public switch_::Switch, public Component {
   void update_flow_watchdogs_(uint64_t now);
 };
 
-class PrimaryPumpSwitch : public PumpSwitch {
+class PrimaryPumpSwitch final : public PumpSwitch {
  public:
   /// Registers the pool heater so it participates in the sequenced shutdown.
   void set_pool_heater(PoolHeater *heater) { this->pool_heater_ = heater; }
@@ -373,14 +369,14 @@ class PrimaryPumpSwitch : public PumpSwitch {
   PoolHeater *pool_heater_{nullptr};
 };
 
-class AuxiliaryPumpSwitch : public PumpSwitch {
+class AuxiliaryPumpSwitch final : public PumpSwitch {
  public:
   void set_primary_pump(PrimaryPumpSwitch *primary_pump);
 
  protected:
   void write_state(bool state) override;
 
-  PrimaryPumpSwitch *primary_pump_ = nullptr;
+  PrimaryPumpSwitch *primary_pump_{nullptr};
 };
 
 }  // namespace esphome::pool_controller

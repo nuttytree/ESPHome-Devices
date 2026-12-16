@@ -169,6 +169,9 @@ def clang_options(idedata, src_dir):
     ]
     if not any(flag.startswith("-std=") for flag in cmd):
         cmd.append("-std=gnu++20")
+    # clang otherwise reads the `module:` bit-field in IDF's soc/regdma.h as a C++20
+    # module directive
+    cmd.append("-fno-cxx-modules")
 
     # Analyze with logging fully enabled, as upstream's tidy environments do. These
     # devices build with `log_level: none`, which preprocesses every ESP_LOG* call

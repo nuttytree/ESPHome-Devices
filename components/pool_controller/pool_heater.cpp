@@ -30,7 +30,7 @@ void PoolHeater::setup() {
     this->sensor_is_fahrenheit_ = (unit == "\xc2\xb0\x46");
     ESP_LOGD(TAG, "Temperature sensor '%s' unit: '%s' — treating as %s",
              LOG_STR_ARG(this->temperature_sensor_->get_log_name()), unit.c_str(),
-             this->sensor_is_fahrenheit_ ? "\xc2\xb0\x46" : "\xc2\xb0\x43");
+             this->sensor_is_fahrenheit_ ? LOG_STR_LITERAL("\xc2\xb0\x46") : LOG_STR_LITERAL("\xc2\xb0\x43"));
   }
 
   // Invalidate reading whenever the primary pump starts so we wait 15 s before trusting the sensor.
@@ -69,10 +69,12 @@ void PoolHeater::loop() {
 
 void PoolHeater::dump_config() {
   LOG_WATER_HEATER("", "Pool Heater (Pool Controller)", this);
-  if (this->temperature_sensor_ != nullptr)
-    ESP_LOGCONFIG(TAG, "  Temperature Sensor: %s", LOG_STR_ARG(this->temperature_sensor_->get_log_name()));
-  ESP_LOGCONFIG(TAG, "  Deadband: %.4f\xc2\xb0\x43 (%.4f\xc2\xb0\x46)", this->deadband_, this->deadband_ * 9.0f / 5.0f);
-  ESP_LOGCONFIG(TAG, "  Overrun:  %.4f\xc2\xb0\x43 (%.4f\xc2\xb0\x46)", this->overrun_, this->overrun_ * 9.0f / 5.0f);
+  ESP_LOGCONFIG(TAG,
+                "  Temperature Sensor: %s\n"
+                "  Deadband: %.4f\xc2\xb0\x43 (%.4f\xc2\xb0\x46)\n"
+                "  Overrun:  %.4f\xc2\xb0\x43 (%.4f\xc2\xb0\x46)",
+                LOG_STR_ARG(this->temperature_sensor_->get_log_name()), this->deadband_, this->deadband_ * 9.0f / 5.0f,
+                this->overrun_, this->overrun_ * 9.0f / 5.0f);
   this->dump_traits_(TAG);
 }
 

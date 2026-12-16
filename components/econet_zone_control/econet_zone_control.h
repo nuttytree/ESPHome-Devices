@@ -1,9 +1,8 @@
 #pragma once
 
-#include <vector>
-
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/econet/econet.h"
 #ifdef USE_SWITCH
@@ -38,27 +37,29 @@ struct EconetZone {
   EcoNetZoneControl *parent{nullptr};  ///< Set in setup(); lets listeners capture one pointer.
 };
 
-class EcoNetZoneControl : public climate::Climate, public Component, public econet::EconetClient {
+class EcoNetZoneControl final : public climate::Climate, public Component, public econet::EconetClient {
 #ifdef USE_SWITCH
   SUB_SWITCH(idle_fan_control)
 #endif
 
  public:
+  void init_zones(size_t size) { this->zones_.init(size); }
   void add_zone(int8_t request_mod, uint32_t src_adr, bool is_primary) {
-    zones_.push_back({request_mod, src_adr, is_primary});
+    this->zones_.push_back({request_mod, src_adr, is_primary});
   }
-  void set_operating_mode_id(const char *id) { operating_mode_id_ = id; }
-  void set_mode_id(const char *id) { mode_id_ = id; }
-  void init_modes(size_t size) { modes_.reserve(size); }
-  void add_mode(uint8_t id, climate::ClimateMode mode) { modes_.push_back({id, mode}); }
-  void set_automatic_fan_mode(uint8_t mode) { automatic_fan_mode_ = mode; }
-  void add_fan_mode(float min_delta, uint8_t id) { fan_modes_.push_back({min_delta, id}); }
-  void set_current_temperature_id(const char *id) { current_temperature_id_ = id; }
-  void set_target_temperature_low_id(const char *id) { target_temperature_low_id_ = id; }
-  void set_target_temperature_high_id(const char *id) { target_temperature_high_id_ = id; }
-  void set_fan_mode_id(const char *id) { fan_mode_id_ = id; }
-  void set_fan_mode_no_schedule_id(const char *id) { fan_mode_no_schedule_id_ = id; }
-  void set_current_humidity_id(const char *id) { current_humidity_id_ = id; }
+  void set_operating_mode_id(const char *id) { this->operating_mode_id_ = id; }
+  void set_mode_id(const char *id) { this->mode_id_ = id; }
+  void init_modes(size_t size) { this->modes_.init(size); }
+  void add_mode(uint8_t id, climate::ClimateMode mode) { this->modes_.push_back({id, mode}); }
+  void set_automatic_fan_mode(uint8_t mode) { this->automatic_fan_mode_ = mode; }
+  void init_fan_modes(size_t size) { this->fan_modes_.init(size); }
+  void add_fan_mode(float min_delta, uint8_t id) { this->fan_modes_.push_back({min_delta, id}); }
+  void set_current_temperature_id(const char *id) { this->current_temperature_id_ = id; }
+  void set_target_temperature_low_id(const char *id) { this->target_temperature_low_id_ = id; }
+  void set_target_temperature_high_id(const char *id) { this->target_temperature_high_id_ = id; }
+  void set_fan_mode_id(const char *id) { this->fan_mode_id_ = id; }
+  void set_fan_mode_no_schedule_id(const char *id) { this->fan_mode_no_schedule_id_ = id; }
+  void set_current_humidity_id(const char *id) { this->current_humidity_id_ = id; }
 
   /// Enable or disable running the fans at the configured speeds while idle. When disabled every
   /// zone is left on the automatic fan mode.
@@ -80,15 +81,15 @@ class EcoNetZoneControl : public climate::Climate, public Component, public econ
   // Forget the locked zones and fan speed so the next update evaluates and writes immediately
   void reset_fan_locks_();
 
-  // Pointer to primary zone — set in setup() after zones_ vector is finalized
+  // Pointer to primary zone — set in setup() after zones_ is fully populated
   EconetZone *primary_zone_{nullptr};
-  std::vector<EconetZone> zones_;
+  FixedVector<EconetZone> zones_;
   /// What the operating mode datapoint last reported, classified as it arrived.
   climate::ClimateAction operating_mode_action_{climate::CLIMATE_ACTION_IDLE};
   uint8_t automatic_fan_mode_{0};
   bool idle_fan_control_{true};  ///< False = leave all zones on automatic while idle.
-  std::vector<FanModeEntry> fan_modes_;
-  std::vector<ModeEntry> modes_;
+  FixedVector<FanModeEntry> fan_modes_;
+  FixedVector<ModeEntry> modes_;
   const char *current_temperature_id_{nullptr};
   const char *target_temperature_low_id_{nullptr};
   const char *target_temperature_high_id_{nullptr};

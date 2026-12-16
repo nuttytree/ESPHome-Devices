@@ -1,5 +1,7 @@
 #pragma once
 
+#include <initializer_list>
+
 #include "./schedule_select.h"
 #include "./pump_switch.h"
 
@@ -15,7 +17,7 @@ namespace esphome::pool_controller {
 
 class PoolHeater;  // forward declaration — full type in pool_heater.h
 
-class PoolController : public Component {
+class PoolController final : public Component {
  public:
   float get_setup_priority() const override { return setup_priority::LATE; }
   void setup() override;
@@ -23,8 +25,8 @@ class PoolController : public Component {
 
   void set_rtc(time::RealTimeClock *rtc) { this->rtc_ = rtc; }
   void set_primary_pump(PrimaryPumpSwitch *primary_pump) { this->primary_pump_ = primary_pump; }
-  void set_auxiliary_pumps(std::vector<AuxiliaryPumpSwitch *> auxiliary_pumps) {
-    this->auxiliary_pumps_ = std::move(auxiliary_pumps);
+  void set_auxiliary_pumps(std::initializer_list<AuxiliaryPumpSwitch *> auxiliary_pumps) {
+    this->auxiliary_pumps_ = auxiliary_pumps;
   }
   void set_sequence_delay(uint32_t delay_ms) { this->sequence_delay_ms_ = delay_ms; }
   void set_disable_pumps_sensor(binary_sensor::BinarySensor *sensor) { this->disable_pumps_sensor_ = sensor; }
@@ -37,7 +39,7 @@ class PoolController : public Component {
  protected:
   PrimaryPumpSwitch *primary_pump_{nullptr};
   time::RealTimeClock *rtc_{nullptr};
-  std::vector<AuxiliaryPumpSwitch *> auxiliary_pumps_;
+  FixedVector<AuxiliaryPumpSwitch *> auxiliary_pumps_;
   binary_sensor::BinarySensor *disable_pumps_sensor_{
       nullptr};  ///< Optional sensor that turns off pumps and blocks turn-ons when active.
   PoolHeater *pool_heater_{

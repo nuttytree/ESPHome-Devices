@@ -72,7 +72,7 @@ void PumpSwitch::tick_anomaly_() {
     return;
 
   const uint64_t run_ms = millis_64() - this->turned_on_ms_;
-  ESP_LOGD(TAG, "'%s' tick_anomaly_: run_ms=%" PRIu64 " turned_on_ms_=%" PRIu64, LOG_STR_ARG(this->get_log_name()),
+  ESP_LOGV(TAG, "'%s' tick_anomaly_: run_ms=%" PRIu64 " turned_on_ms_=%" PRIu64, LOG_STR_ARG(this->get_log_name()),
            run_ms, this->turned_on_ms_);
   const bool in_startup = (run_ms < ANOMALY_STARTUP_WINDOW_MS);
 
@@ -95,9 +95,10 @@ void PumpSwitch::tick_anomaly_() {
       // The peak says nothing about a healthy start — either the motor drew its inrush without
       // ever moving water, or the readings gapped and the window went partly unobserved.
       // Discard it rather than averaging it into the startup reference.
-      ESP_LOGW(
-          TAG, "'%s' startup peak %.3fA discarded: %s", LOG_STR_ARG(this->get_log_name()), this->startup_peak_current_,
-          this->run_current_gap_ ? "current readings went stale during startup" : "no flow established during startup");
+      ESP_LOGW(TAG, "'%s' startup peak %.3fA discarded: %s", LOG_STR_ARG(this->get_log_name()),
+               this->startup_peak_current_,
+               this->run_current_gap_ ? LOG_STR_LITERAL("current readings went stale during startup")
+                                      : LOG_STR_LITERAL("no flow established during startup"));
     }
   }
 
@@ -224,8 +225,7 @@ void PumpSwitch::process_startup_peak_() {
 }
 
 void PumpSwitch::fire_anomaly_(const char *reason) {
-  if (this->anomaly_reason_sensor_ != nullptr)
-    this->anomaly_reason_sensor_->publish_state(reason);
+  PUBLISH_STATE(this->anomaly_reason_text_sensor_, reason);
 
   const uint64_t now = millis_64();
   if (now - this->last_anomaly_ms_ < ANOMALY_COOLDOWN_MS)
@@ -237,26 +237,18 @@ void PumpSwitch::fire_anomaly_(const char *reason) {
 }
 
 void PumpAnomalySwitch::setup() {
-  Component::setup();
   // Drives the restored state through write_state(), which publishes it and hands it to the pump.
   this->restore(false);
 }
 
 void PumpAnomalySwitch::write_state(bool state) {
   this->publish_state(state);
-  if (this->pump_ != nullptr)
-    this->pump_->set_enable_anomaly_detection(state);
+  this->pump_->set_enable_anomaly_detection(state);
 }
 
-void PumpAnomalyStatusBinarySensor::setup() {
-  Component::setup();
-  this->publish_initial_state(false);
-}
+void PumpAnomalyStatusBinarySensor::setup() { this->publish_initial_state(false); }
 
-void PumpAnomalyReasonTextSensor::setup() {
-  Component::setup();
-  this->publish_state("");
-}
+void PumpAnomalyReasonTextSensor::setup() { this->publish_state(""); }
 
 #endif  // USE_SENSOR
 

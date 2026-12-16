@@ -10,7 +10,7 @@ namespace esphome::pool_controller {
 
 /// A Select entity whose options are the named schedules of a PumpSwitch.
 /// Selecting an option sets the pump's active schedule index.
-class ScheduleSelect : public select::Select, public Component {
+class ScheduleSelect final : public select::Select, public Component {
  public:
   void set_pump_switch(PumpSwitch *pump) { this->pump_ = pump; }
 

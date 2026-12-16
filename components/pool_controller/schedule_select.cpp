@@ -17,8 +17,7 @@ void ScheduleSelect::setup() {
     ESP_LOGD(TAG, "No valid stored schedule; defaulting to index 0 (Off)");
   }
 
-  if (this->pump_ != nullptr)
-    this->pump_->set_active_schedule_index(index);
+  this->pump_->set_active_schedule_index(index);
   this->publish_state(index);
 }
 
@@ -26,8 +25,7 @@ void ScheduleSelect::dump_config() { LOG_SELECT("", "Pool Controller Schedule Se
 
 void ScheduleSelect::control(size_t index) {
   this->pref_.save(&index);
-  if (this->pump_ != nullptr)
-    this->pump_->set_active_schedule_index(index);
+  this->pump_->set_active_schedule_index(index);
   this->publish_state(index);
 }
 

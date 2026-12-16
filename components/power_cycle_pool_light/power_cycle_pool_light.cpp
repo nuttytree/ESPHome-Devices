@@ -3,6 +3,8 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
+#include <cinttypes>
+
 namespace esphome::power_cycle_pool_light {
 
 ESPHOME_LOG_TAG(TAG, "power_cycle_pool_light");
@@ -18,13 +20,15 @@ light::LightTraits PowerCyclePoolLightOutput::get_traits() {
   return traits;
 }
 
-void PowerCyclePoolLightOutput::setup() { register_service(&PowerCyclePoolLightOutput::color_reset, "color_reset"); }
+void PowerCyclePoolLightOutput::setup() {
+  this->register_service(&PowerCyclePoolLightOutput::color_reset, "color_reset");
+}
 
 // skipcq: cxx-c2014
 void PowerCyclePoolLightOutput::setup_state(light::LightState *state) {
   this->state_ = state;
 
-  this->color_pref_ = this->state_->make_entity_preference<uint32_t>();
+  this->color_pref_ = this->state_->make_entity_preference<uint8_t>();
   if (this->color_pref_.load(&this->current_color_)) {
     ESP_LOGD(TAG, "Restored color %u from flash", this->current_color_);
   } else {
@@ -42,17 +46,17 @@ void PowerCyclePoolLightOutput::setup_state(light::LightState *state) {
 }
 
 void PowerCyclePoolLightOutput::dump_config() {
-  ESP_LOGCONFIG(TAG, "Power Cycle Pool Light:");
-  ESP_LOGCONFIG(TAG, "  Colors: %u", this->color_count_);
-  if (this->state_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Current Color: %s",
-                  this->state_->get_effect_name_by_index(this->get_current_color_()).c_str());
-  }
-  ESP_LOGCONFIG(TAG, "  Minimum Off Time: %ums", this->min_off_time_);
-  ESP_LOGCONFIG(TAG, "  Color Change Time: %ums", this->color_change_time_);
-  ESP_LOGCONFIG(TAG, "  Reset Sequence:");
+  ESP_LOGCONFIG(TAG,
+                "Power Cycle Pool Light:\n"
+                "  Colors: %u\n"
+                "  Current Color: %s\n"
+                "  Minimum Off Time: %" PRIu32 "ms\n"
+                "  Color Change Time: %" PRIu32 "ms\n"
+                "  Reset Sequence:",
+                this->color_count_, this->state_->get_effect_name_by_index(this->get_current_color_()).c_str(),
+                this->min_off_time_, this->color_change_time_);
   for (const auto &step : this->reset_sequence_) {
-    ESP_LOGCONFIG(TAG, "    %s for %ums", step.state ? "On" : "Off", step.duration);
+    ESP_LOGCONFIG(TAG, "    %s for %" PRIu32 "ms", ONOFF(step.state), step.duration);
   }
 }
 
@@ -76,7 +80,7 @@ void PowerCyclePoolLightOutput::write_state(light::LightState *state) {
     uint32_t off_for = millis() - this->output_off_at_;
     if (off_for < this->min_off_time_) {
       uint32_t remaining = this->min_off_time_ - off_for;
-      ESP_LOGD(TAG, "Delaying turn on by %ums to satisfy the minimum off time", remaining);
+      ESP_LOGD(TAG, "Delaying turn on by %" PRIu32 "ms to satisfy the minimum off time", remaining);
       this->set_timeout(TURN_ON_TIMEOUT_ID, remaining, [this]() { this->write_state(this->state_); });
       return;
     }
@@ -147,8 +151,6 @@ void PowerCyclePoolLightOutput::set_current_color_(uint8_t color) {
 }
 
 uint8_t PowerCyclePoolLightOutput::get_target_color_() {
-  if (this->state_ == nullptr)
-    return this->get_current_color_();
   uint32_t index = this->state_->get_current_effect_index();
   if (index >= 1 && index <= this->color_count_)
     return static_cast<uint8_t>(index);
