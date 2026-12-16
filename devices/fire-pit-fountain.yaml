@@ -7,6 +7,20 @@ substitutions:
 packages:
   device: !include ./packages/device_esp8266_wifi.yaml
 
+esphome:
+  areas:
+    - id: back_yard
+      name: Back Yard
+  devices:
+    - id: fountain_device
+      name: Fountain
+      area_id: back_yard
+      relation: child
+    - id: fire_pit_device
+      name: Fire Pit
+      area_id: back_yard
+      relation: child
+
 binary_sensor:
   - platform: gpio
     id: fountain_toggle
@@ -42,13 +56,15 @@ binary_sensor:
 switch:
   - platform: gpio
     id: fountain
-    name: "Fountain"
+    name: None
+    device_id: fountain_device
     icon: mdi:fountain
     pin: D1
     inverted: true
   - platform: gpio
     id: fire_pit
-    name: "Fire Pit"
+    name: None
+    device_id: fire_pit_device
     icon: mdi:fire
     pin: D2
     inverted: true
