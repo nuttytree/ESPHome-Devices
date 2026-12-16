@@ -480,7 +480,9 @@ void EcoNetZoneControl::update_zone_fan_mode_() {
     if (!dp_id || !*dp_id)
       return;
     for (auto &zone : this->zones_) {
-      uint8_t target = (&zone == min_zone || &zone == max_zone) ? fan_mode : this->automatic_fan_mode_;
+      // min_zone and max_zone are either both set or both null (all zones on automatic)
+      bool use_fan_mode = min_zone != nullptr && (&zone == min_zone || &zone == max_zone);
+      uint8_t target = use_fan_mode ? fan_mode : this->automatic_fan_mode_;
       if (zone.*cache_field >= 0 && static_cast<uint8_t>(zone.*cache_field) == target)
         continue;
       ESP_LOGD(TAG, "Zone src_adr=0x%08" PRIX32 " set %s to enum %u", zone.src_adr, dp_id, target);
