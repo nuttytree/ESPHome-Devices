@@ -2,3 +2,7 @@ sensor:
   - platform: wifi_signal
     id: wifi_rssi
     name: WiFi Signal
+  - platform: wifi_info
+    channel:
+      name: WiFi Channel
+      icon: mdi:sine-wave

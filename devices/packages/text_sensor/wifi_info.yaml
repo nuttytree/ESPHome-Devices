@@ -3,3 +3,9 @@ text_sensor:
     ip_address:
       name: IP Address
       icon: mdi:ip-network
+    mac_address:
+      name: MAC Address
+      icon: mdi:identifier
+    scan_results:
+      name: Latest WiFi Scan Results
+      icon: mdi:access-point-network
