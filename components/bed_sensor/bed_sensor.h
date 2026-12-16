@@ -1,12 +1,17 @@
 #pragma once
 
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 
 #include "esphome/components/adc/adc_sensor.h"
-#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/output/binary_output.h"
 #include "esphome/components/sensor/sensor.h"
+#ifdef USE_BINARY_SENSOR
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+#ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
+#endif
 
 namespace esphome::bed_sensor {
 
@@ -14,10 +19,14 @@ class BedSensor final : public PollingComponent {
   SUB_SENSOR(side_one_value)
   SUB_SENSOR(side_two_value)
   SUB_SENSOR(count)
+#ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(side_one)
   SUB_BINARY_SENSOR(side_two)
   SUB_BINARY_SENSOR(someone)
+#endif
+#ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(status)
+#endif
 
  public:
   void set_adc_sensor(adc::ADCSensor *adc_sensor) { this->adc_sensor_ = adc_sensor; }

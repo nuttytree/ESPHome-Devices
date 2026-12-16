@@ -20,27 +20,36 @@ sensor:
     raw: True
     update_interval: never
 
+  - platform: bed_sensor
+    side_one_value:
+      name: Melissa Value
+    side_two_value:
+      name: Chris Value
+    count:
+      name: Count
+
+binary_sensor:
+  - platform: bed_sensor
+    side_one:
+      name: Melissa is in Bed
+    side_two:
+      name: Chris is in Bed
+    someone:
+      name: Someone is in Bed
+
+text_sensor:
+  - platform: bed_sensor
+    status:
+      name: Status
+
 bed_sensor:
   adc_sensor: adc_sensor
   side_one:
-    name: Melissa is in Bed
     status_name: Melissa
     output: melissa_out
-    value_sensor:
-      name: Melissa Value
   side_two:
-    name: Chris is in Bed
     status_name: Chris
     output: chris_out
-    value_sensor:
-      name: Chris Value
-  someone_sensor:
-    name: Someone is in Bed
-    status_name: Someone
-  count_sensor:
-    name: Count
-  status_sensor:
-    name: Status
 
 output:
   - platform: gpio
