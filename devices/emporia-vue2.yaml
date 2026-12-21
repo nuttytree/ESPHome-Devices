@@ -75,7 +75,7 @@ sensor:
     phases:
       - id: phase_a  # Verify that this specific phase/leg is connected to correct input wire color on device listed below
         input: BLACK  # Vue device wire color
-        calibration: 0.022  # 0.022 is used as the default as starting point but may need adjusted to ensure accuracy
+        calibration: 0.02292
         # To calculate new calibration value use the formula <in-use calibration value> * <accurate voltage> / <reporting voltage>
         voltage:
           name: "Phase A Voltage"
@@ -85,7 +85,7 @@ sensor:
           filters: [*throttle_avg, *pos]
       - id: phase_b  # Verify that this specific phase/leg is connected to correct input wire color on device listed below
         input: RED  # Vue device wire color
-        calibration: 0.022  # 0.022 is used as the default as starting point but may need adjusted to ensure accuracy
+        calibration: 0.02171
         # To calculate new calibration value use the formula <in-use calibration value> * <accurate voltage> / <reporting voltage>
         voltage:
           name: "Phase B Voltage"
@@ -106,10 +106,10 @@ sensor:
           filters: [*pos]
       # Pay close attention to set the phase_id for each breaker by matching it to the phase/leg it connects to in the panel
       - { phase_id: phase_b, input:  "1", power: { id:  cir1, filters: [*pos] } }
-      - { phase_id: phase_b, input:  "2", power: { id:  cir2, filters: [*pos, multiply: 2] } }
+      - { phase_id: phase_b, input:  "2", power: { id:  cir2, filters: [*pos] } }  # Dryer leg B
       - { phase_id: phase_b, input:  "3", power: { id:  cir3, filters: [*pos] } }
       - { phase_id: phase_b, input:  "4", power: { id:  cir4, filters: [*pos, multiply: 2] } }
-      # - { phase_id: phase_a, input:  "5", power: { id:  cir5, filters: [*pos] } }
+      - { phase_id: phase_a, input:  "5", power: { id:  cir5, filters: [*pos] } }  # Dryer leg A
       # - { phase_id: phase_a, input:  "6", power: { id:  cir6, filters: [*pos] } }
       # - { phase_id: phase_a, input:  "7", power: { id:  cir7, filters: [*pos] } }
       # - { phase_id: phase_b, input:  "8", power: { id:  cir8, filters: [*pos] } }
@@ -124,11 +124,20 @@ sensor:
     on_update:
       then:
         - component.update: total_power
+        - component.update: dryer_power
         - component.update: balance_power
   - platform: template
     lambda: return id(phase_a_power).state + id(phase_b_power).state;
     update_interval: never   # will be updated after all power sensors update via on_update trigger
     id: total_power
+    device_class: power
+    state_class: measurement
+    unit_of_measurement: "W"
+  - platform: template
+    # The dryer draws unequal power on each leg, so it has a CT on both legs of its breaker
+    lambda: return id(cir2).state + id(cir5).state;
+    update_interval: never   # will be updated after all power sensors update via on_update trigger
+    id: dryer_power
     device_class: power
     state_class: measurement
     unit_of_measurement: "W"
@@ -139,6 +148,7 @@ sensor:
         id( cir2).state -
         id( cir3).state -
         id( cir4).state -
+        id( cir5).state -
         id( cir9).state -
         id(cir10).state -
         id(cir11).state -
@@ -158,7 +168,7 @@ sensor:
   - { platform: copy, source_id: total_power, name: "Total Power", filters: *throttle_avg }
   - { platform: copy, source_id: balance_power, name: "Balance Power", filters: *throttle_avg }
   - { platform: copy, source_id:  cir1, name: "Furnace Power", filters: *throttle_avg }
-  - { platform: copy, source_id:  cir2, name: "Dryer Power", filters: *throttle_avg }
+  - { platform: copy, source_id: dryer_power, name: "Dryer Power", filters: *throttle_avg }
   - { platform: copy, source_id:  cir3, name: "Garage 1 Power", filters: *throttle_avg }
   - { platform: copy, source_id:  cir4, name: "Hot Water Heater Power", filters: *throttle_avg }
   # - { platform: copy, source_id:  cir5, name: " Power", filters: *throttle_avg }
@@ -177,7 +187,7 @@ sensor:
   - { platform: total_daily_energy, power_id: total_power, accuracy_decimals: 0, restore: false, name: "Total Daily Energy", filters: *throttle_time }
   - { platform: total_daily_energy, power_id: balance_power, accuracy_decimals: 0, restore: false, name: "Balance Daily Energy", filters: *throttle_time }
   - { platform: total_daily_energy, power_id:  cir1, accuracy_decimals: 0, restore: false, name: "Furnace", filters: *throttle_time }
-  - { platform: total_daily_energy, power_id:  cir2, accuracy_decimals: 0, restore: false, name: "Dryer", filters: *throttle_time }
+  - { platform: total_daily_energy, power_id: dryer_power, accuracy_decimals: 0, restore: false, name: "Dryer", filters: *throttle_time }
   - { platform: total_daily_energy, power_id:  cir3, accuracy_decimals: 0, restore: false, name: "Garage 1", filters: *throttle_time }
   - { platform: total_daily_energy, power_id:  cir4, accuracy_decimals: 0, restore: false, name: "Hot Water Heater", filters: *throttle_time }
   # - { platform: total_daily_energy, power_id:  cir5, accuracy_decimals: 0, restore: false, name: "", filters: *throttle_time }
