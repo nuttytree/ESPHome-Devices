@@ -1,6 +1,6 @@
 substitutions:
   device_id: garage-fridge
-  device_name: Garage Fridge
+  device_name: Garage Fridge Controller
   api_key: !secret garage_fridge_key
   log_baud_rate: '0'
 
@@ -10,10 +10,25 @@ packages:
 esp32:
   cpu_frequency: 160MHZ
 
+esphome:
+  areas:
+    - id: garage
+      name: Garage
+  devices:
+    - id: fridge_device
+      name: Garage Fridge
+      area_id: garage
+      relation: child
+    - id: freezer_device
+      name: Garage Freezer
+      area_id: garage
+      relation: child
+
 climate:
   - platform: pid
-    name: Garage Fridge
+    name: None
     id: fridge_heater
+    device_id: fridge_device
     entity_category: config
     sensor: fridge_temp
     default_target_temperature: 34°F
@@ -44,22 +59,28 @@ sensor:
     mac_address: "10:08:2C:1F:33:63"
     temperature:
       id: fridge_temp
-      name: Garage Fridge Temperature
+      name: Temperature
+      device_id: fridge_device
       accuracy_decimals: 2
     humidity:
-      name: Garage Fridge Humidity
+      name: Humidity
+      device_id: fridge_device
     battery_level:
-      name: Garage Fridge Sensor Battery Level
+      name: Sensor Battery Level
+      device_id: fridge_device
   - platform: inkbird_ibsth1_mini
     mac_address: "64:69:4E:9D:46:A9"
     temperature:
       id: freezer_temp
-      name: Garage Freezer Temperature
+      name: Temperature
+      device_id: freezer_device
       accuracy_decimals: 2
     humidity:
-      name: Garage Freezer Humidity
+      name: Humidity
+      device_id: freezer_device
     battery_level:
-      name: Garage Freezer Sensor Battery Level
+      name: Sensor Battery Level
+      device_id: freezer_device
   - platform: internal_temperature
     name: "Garage Controller Temperature"
     entity_category: diagnostic
@@ -68,42 +89,48 @@ sensor:
     update_interval: 2s
     current:
       id: garage_fridge_current
-      name: ${device_name} Current
+      name: Garage Fridge Current
     voltage:
       id: garage_fridge_voltage
-      name: ${device_name} Voltage
+      name: Garage Fridge Voltage
     energy:
-      name: ${device_name}
+      name: Garage Fridge
       icon: mdi:flash
     power:
       id: garage_fridge_power
-      name: ${device_name} Power
+      name: Garage Fridge Power
     frequency:
-      name: ${device_name} Power Frequency
+      name: Garage Fridge Power Frequency
     power_factor:
-      name: ${device_name} Power Factor
+      name: Garage Fridge Power Factor
   - platform: pid
-    name: "Garage Fridge Proportional Term"
+    name: "Proportional Term"
+    device_id: fridge_device
     type: PROPORTIONAL
     entity_category: diagnostic
   - platform: pid
-    name: "Garage Fridge Integral Term"
+    name: "Integral Term"
+    device_id: fridge_device
     type: INTEGRAL
     entity_category: diagnostic
   - platform: pid
-    name: "Garage Fridge Derivative Term"
+    name: "Derivative Term"
+    device_id: fridge_device
     type: DERIVATIVE
     entity_category: diagnostic
   - platform: pid
-    name: "Garage Fridge Error"
+    name: "Error"
+    device_id: fridge_device
     type: ERROR
     entity_category: diagnostic
   - platform: pid
-    name: "Garage Fridge PID Result"
+    name: "PID Result"
+    device_id: fridge_device
     type: RESULT
     entity_category: diagnostic
   - platform: pid
-    name: "Garage Fridge Heat Output"
+    name: "Heat Output"
+    device_id: fridge_device
     type: HEAT
     entity_category: diagnostic
 
