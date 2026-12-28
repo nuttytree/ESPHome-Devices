@@ -3,12 +3,22 @@ substitutions:
   device_name: Garage Fridge Controller
   api_key: !secret garage_fridge_key
   log_baud_rate: '0'
+  # DEBUG shows autotune progress every 10s; the final result is logged at INFO
+  log_level: DEBUG
 
 packages:
   device: !include ./packages/device_esp32_wifi.yaml
 
 esp32:
   cpu_frequency: 160MHZ
+
+# Don't reboot when Home Assistant or WiFi drops out: the fridge runs locally,
+# and a reboot would also abort a PID autotune run part way through
+api:
+  reboot_timeout: 0s
+
+wifi:
+  reboot_timeout: 0s
 
 esphome:
   areas:
@@ -43,6 +53,15 @@ climate:
       kd: 3
       min_integral: 0.0
       max_integral: 0.5
+
+button:
+  - platform: template
+    name: PID Autotune
+    device_id: fridge_device
+    entity_category: config
+    icon: mdi:tune-vertical
+    on_press:
+      - climate.pid.autotune: fridge_heater
 
 esp32_ble_tracker:
 
@@ -133,6 +152,29 @@ sensor:
     device_id: fridge_device
     type: HEAT
     entity_category: diagnostic
+  # Active gains: these change to the autotune result when a run finishes
+  # (and go back to the YAML values on reboot)
+  - platform: template
+    name: "PID kp"
+    device_id: fridge_device
+    entity_category: diagnostic
+    accuracy_decimals: 5
+    update_interval: 60s
+    lambda: return id(fridge_heater).get_kp();
+  - platform: template
+    name: "PID ki"
+    device_id: fridge_device
+    entity_category: diagnostic
+    accuracy_decimals: 5
+    update_interval: 60s
+    lambda: return id(fridge_heater).get_ki();
+  - platform: template
+    name: "PID kd"
+    device_id: fridge_device
+    entity_category: diagnostic
+    accuracy_decimals: 5
+    update_interval: 60s
+    lambda: return id(fridge_heater).get_kd();
 
 time:
   - platform: ${time_platform}
