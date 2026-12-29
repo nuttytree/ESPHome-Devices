@@ -47,8 +47,9 @@ bool FanLocks::lock_zones(size_t min_zone, size_t max_zone, uint64_t now) {
 }
 
 FanLocks::Debounce FanLocks::debounce(uint8_t fan_mode, uint64_t now) {
-  if (this->last_fan_mode_ == NO_FAN_MODE) {
+  if (!this->fan_mode_written_) {
     // First application since boot or a reset: write immediately
+    this->fan_mode_written_ = true;
     this->last_fan_mode_ = fan_mode;
     this->fan_mode_lock_until_ = now + FAN_MODE_LOCK_MS;
     return Debounce::FIRST;

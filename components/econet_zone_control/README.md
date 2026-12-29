@@ -65,7 +65,7 @@ climate:
 * **mode_datapoint** (Required, string): Econet enum datapoint ID for the thermostat mode (e.g. `STATMODE`).
 * **modes** (Required, map): Mapping of enum integer values to ESPHome climate modes (`heat`, `cool`, `heat_cool`, `fan_only`, `"off"`). Mapped mode values must be unique.
 * **zones** (Required, list): List of zone entries. At least 2 zones, exactly one must have `is_primary: true`. Each zone has:
-  * **src_address** (Required, uint32): Econet source address of this zone's thermostat.
+  * **src_address** (Required, int): Econet source address of this zone's thermostat, 0 to 0xFFFFFF (econet addresses are 3 bytes).
   * **request_mod** (Required, int 0–15, or `none`): Request modifier for this zone's polling. `none` (case-insensitive) disables the request modifier.
   * **is_primary** (Optional, boolean, default: false): Designates this zone as primary. Exactly one zone must be primary. The primary zone drives the HA state and is the target of all `control()` writes.
 * **automatic_fan_mode** (Required, uint8): Enum value to write when setting a zone to automatic fan control.

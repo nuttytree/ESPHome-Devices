@@ -281,8 +281,9 @@ TEST(ZoneLock, DebounceResetKeepsZones) {
 
 TEST(Debounce, FirstWriteGoesThrough) {
   FanLocks locks;
-  EXPECT_EQ(locks.last_fan_mode(), FanLocks::NO_FAN_MODE);
+  EXPECT_FALSE(locks.has_fan_mode());
   EXPECT_EQ(locks.debounce(2, 100), FanLocks::Debounce::FIRST);
+  EXPECT_TRUE(locks.has_fan_mode());
   EXPECT_EQ(locks.last_fan_mode(), 2);
   EXPECT_EQ(locks.fan_mode_lock_until(), 100 + 5 * MINUTE);
 }
@@ -321,14 +322,24 @@ TEST(Debounce, ResetLetsNextChangeThrough) {
   EXPECT_EQ(locks.last_fan_mode(), 3);
 }
 
-// A configured fan mode of 255 collides with the "never written" marker, so the debounce
-// never engages for it: every evaluation is treated as the first one. The schema accepts any
-// uint8 for fan_mode. Disabled until the bug is fixed.
-TEST(Debounce, DISABLED_FanMode255IsDebounced) {
+// Every uint8 is a valid fan mode, so 255 must be debounced like any other
+TEST(Debounce, FanMode255IsDebounced) {
   FanLocks locks;
-  locks.debounce(255, 0);
+  EXPECT_EQ(locks.debounce(255, 0), FanLocks::Debounce::FIRST);
+  EXPECT_EQ(locks.debounce(255, MINUTE), FanLocks::Debounce::UNCHANGED);
   EXPECT_EQ(locks.debounce(1, MINUTE), FanLocks::Debounce::DEFERRED);
   EXPECT_EQ(locks.last_fan_mode(), 255);
+  EXPECT_EQ(locks.debounce(1, 5 * MINUTE), FanLocks::Debounce::CHANGED);
+  EXPECT_EQ(locks.debounce(255, 6 * MINUTE), FanLocks::Debounce::DEFERRED);
+  EXPECT_EQ(locks.last_fan_mode(), 1);
+}
+
+TEST(Debounce, ResetAfterFanMode255) {
+  FanLocks locks;
+  locks.debounce(255, 0);
+  locks.reset_debounce();
+  EXPECT_FALSE(locks.has_fan_mode());
+  EXPECT_EQ(locks.debounce(1, MINUTE), FanLocks::Debounce::FIRST);
 }
 
 // ── Applying transitions ────────────────────────────────────────────────────
@@ -339,7 +350,7 @@ TEST(Apply, AllForgetsZonesAndSpeed) {
   locks.debounce(2, 0);
   locks.apply(LockReset::ALL);
   EXPECT_FALSE(locks.zones_locked(0));
-  EXPECT_EQ(locks.last_fan_mode(), FanLocks::NO_FAN_MODE);
+  EXPECT_FALSE(locks.has_fan_mode());
   EXPECT_EQ(locks.fan_mode_lock_until(), 0u);
 }
 
@@ -349,7 +360,7 @@ TEST(Apply, DebounceForgetsSpeedOnly) {
   locks.debounce(2, 0);
   locks.apply(LockReset::DEBOUNCE);
   EXPECT_TRUE(locks.zones_locked(0));
-  EXPECT_EQ(locks.last_fan_mode(), FanLocks::NO_FAN_MODE);
+  EXPECT_FALSE(locks.has_fan_mode());
 }
 
 TEST(Apply, NoneKeepsEverything) {

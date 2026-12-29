@@ -104,7 +104,6 @@ bool find_extreme_zones(size_t count, TemperatureOf temperature_of, size_t &min_
 class FanLocks {
  public:
   static constexpr size_t NO_ZONE = SIZE_MAX;
-  static constexpr uint8_t NO_FAN_MODE = 0xFF;
   static constexpr uint64_t ZONE_LOCK_MS = 15ull * 60ull * 1000ull;
   static constexpr uint64_t FAN_MODE_LOCK_MS = 5ull * 60ull * 1000ull;
 
@@ -134,7 +133,7 @@ class FanLocks {
   }
   /// Forget the fan speed only, so the next one is written straight away.
   void reset_debounce() {
-    this->last_fan_mode_ = NO_FAN_MODE;
+    this->fan_mode_written_ = false;
     this->fan_mode_lock_until_ = 0;
   }
   void apply(LockReset reset) {
@@ -148,6 +147,9 @@ class FanLocks {
   size_t min_zone() const { return this->min_zone_; }
   size_t max_zone() const { return this->max_zone_; }
   uint64_t zone_lock_until() const { return this->zone_lock_until_; }
+  /// False until a fan mode has gone through the debounce since boot or a reset.
+  bool has_fan_mode() const { return this->fan_mode_written_; }
+  /// The last fan mode written; only meaningful when has_fan_mode().
   uint8_t last_fan_mode() const { return this->last_fan_mode_; }
   uint64_t fan_mode_lock_until() const { return this->fan_mode_lock_until_; }
 
@@ -155,8 +157,10 @@ class FanLocks {
   size_t min_zone_{NO_ZONE};
   size_t max_zone_{NO_ZONE};
   uint64_t zone_lock_until_{0};
-  uint8_t last_fan_mode_{NO_FAN_MODE};  ///< Last fan mode written; NO_FAN_MODE = never written.
-  uint64_t fan_mode_lock_until_{0};     ///< Do not change the fan mode before this timestamp.
+  uint64_t fan_mode_lock_until_{0};  ///< Do not change the fan mode before this timestamp.
+  uint8_t last_fan_mode_{0};         ///< Last fan mode written, when fan_mode_written_.
+  /// Kept apart from last_fan_mode_ because every uint8 is a valid fan mode.
+  bool fan_mode_written_{false};
 };
 
 }  // namespace esphome::econet_zone_control

@@ -405,15 +405,15 @@ def test_zone_request_mod_range(
     assert errors(body), request_mod
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Bug: a zone's src_address is a uint32, but econet addresses are 24 bits "
-    "(econet_address allows at most 0xFFFFFF), so a wider one is accepted and then "
-    "silently truncated on the wire",
-)
 def test_zone_address_is_24_bits(errors: Callable[[str], list[str]]) -> None:
+    # Econet addresses are 3 bytes on the wire; a wider one would be truncated
     body = MINIMAL.replace("src_address: 0x680", "src_address: 0x1000000")
-    assert errors(body)
+    _assert_invalid(errors(body), "at most 16777215")
+
+
+def test_zone_address_largest(generate: Callable[[str], str]) -> None:
+    main = generate(MINIMAL.replace("src_address: 0x680", "src_address: 0xFFFFFF"))
+    assert "zones->add_zone(11, 16777215, false)" in main
 
 
 def test_zone_address_not_negative(errors: Callable[[str], list[str]]) -> None:
