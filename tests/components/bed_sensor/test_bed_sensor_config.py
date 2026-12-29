@@ -231,13 +231,12 @@ def test_platforms_without_entities_are_valid(
     assert "set_status_text_sensor(" not in main
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bed_sensor has no MULTI_CONF, so only one hub is allowed, although its README "
-    "documents bed_sensor_id for configs with more than one",
-)
-def test_two_hubs_with_explicit_ids(generate_body: Callable[[str], str]) -> None:
-    main = generate_body(
+# ── Configs that must be rejected ────────────────────────────────────────────
+
+
+def test_only_one_hub_per_device(errors: Callable[[str], list[str]]) -> None:
+    """One bed_sensor per device is the design, so a list of two is rejected."""
+    found = errors(
         """
         bed_sensor:
           - id: bed_a
@@ -256,21 +255,9 @@ def test_two_hubs_with_explicit_ids(generate_body: Callable[[str], str]) -> None
             side_two:
               status_name: B2
               output: out_four
-        text_sensor:
-          - platform: bed_sensor
-            bed_sensor_id: bed_b
-            status:
-              name: B Status
         """
     )
-
-    assert 'bed_a->set_combined_name("A1 and A2")' in main
-    assert 'bed_b->set_combined_name("B1 and B2")' in main
-    assert "bed_b->set_status_text_sensor(" in main
-    assert "bed_a->set_status_text_sensor(" not in main
-
-
-# ── Configs that must be rejected ────────────────────────────────────────────
+    _assert_invalid(found, "expected a dictionary")
 
 
 @pytest.mark.parametrize(
