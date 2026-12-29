@@ -38,7 +38,7 @@ class PowerCycleCore {
   void restore(bool color_restored, uint8_t color, bool on);
   // Call whenever the light state changes.
   void apply_state();
-  // Call when a timer scheduled with schedule_() fires.
+  // Call when a timer scheduled with schedule_timer() fires.
   void on_timer(Timer timer);
   // Run the reset sequence, which puts the physical light back on the first color, and then
   // step back to the target color. Returns false, and does nothing, while a color change or
@@ -50,21 +50,21 @@ class PowerCycleCore {
 
  protected:
   // ── Hooks ──
-  virtual uint32_t now_() = 0;
-  virtual void write_output_(bool state) = 0;
-  virtual void save_color_(uint8_t color) = 0;
-  virtual void schedule_(Timer timer, uint32_t delay) = 0;
-  virtual void cancel_(Timer timer) = 0;
+  virtual uint32_t now_ms() = 0;
+  virtual void write_output(bool state) = 0;
+  virtual void save_color(uint8_t color) = 0;
+  virtual void schedule_timer(Timer timer, uint32_t delay) = 0;
+  virtual void cancel_timer(Timer timer) = 0;
   // Whether the light state says the light should be on.
-  virtual bool target_state_() = 0;
+  virtual bool target_state() = 0;
   // The light state's current effect, 0 for none and 1 for the first color.
-  virtual uint32_t effect_index_() = 0;
+  virtual uint32_t effect_index() = 0;
   // Select an effect on the light state (which calls apply_state() again).
-  virtual void select_effect_(uint8_t index) = 0;
+  virtual void select_effect(uint8_t index) = 0;
   // Notifications, for logging.
-  virtual void turn_on_delayed_(uint32_t /*remaining*/) {}
-  virtual void color_stepped_(uint8_t /*current*/, uint8_t /*target*/) {}
-  virtual void color_reset_started_(uint8_t /*target*/) {}
+  virtual void on_turn_on_delayed(uint32_t /*remaining*/) {}
+  virtual void on_color_stepped(uint8_t /*current*/, uint8_t /*target*/) {}
+  virtual void on_color_reset_started(uint8_t /*target*/) {}
 
   void set_output_state_(bool state);
   void color_change_off_();
@@ -83,7 +83,7 @@ class PowerCycleCore {
   size_t reset_step_capacity_{0};
   uint32_t min_off_time_{0};
   uint32_t color_change_time_{0};
-  // now_() when the output last went from on to off, used to enforce min_off_time_
+  // now_ms() when the output last went from on to off, used to enforce min_off_time_
   uint32_t output_off_at_{0};
   size_t reset_step_index_{0};
   uint8_t color_count_{0};

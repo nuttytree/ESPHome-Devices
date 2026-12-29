@@ -28,17 +28,17 @@ class PowerCyclePoolLightOutput final : public PowerCycleCore,
   void color_reset();
 
  protected:
-  uint32_t now_() override;
-  void write_output_(bool state) override;
-  void save_color_(uint8_t color) override;
-  void schedule_(Timer timer, uint32_t delay) override;
-  void cancel_(Timer timer) override;
-  bool target_state_() override;
-  uint32_t effect_index_() override;
-  void select_effect_(uint8_t index) override;
-  void turn_on_delayed_(uint32_t remaining) override;
-  void color_stepped_(uint8_t current, uint8_t target) override;
-  void color_reset_started_(uint8_t target) override;
+  uint32_t now_ms() override;
+  void write_output(bool state) override;
+  void save_color(uint8_t color) override;
+  void schedule_timer(Timer timer, uint32_t delay) override;
+  void cancel_timer(Timer timer) override;
+  bool target_state() override;
+  uint32_t effect_index() override;
+  void select_effect(uint8_t index) override;
+  void on_turn_on_delayed(uint32_t remaining) override;
+  void on_color_stepped(uint8_t current, uint8_t target) override;
+  void on_color_reset_started(uint8_t target) override;
 
   output::BinaryOutput *output_{nullptr};
   light::LightState *state_{nullptr};

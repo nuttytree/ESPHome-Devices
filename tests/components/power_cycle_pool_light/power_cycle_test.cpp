@@ -97,26 +97,26 @@ class FakeLight : public PowerCycleCore {
   }
 
  protected:
-  uint32_t now_() override { return this->now; }
-  void write_output_(bool state) override {
+  uint32_t now_ms() override { return this->now; }
+  void write_output(bool state) override {
     if (this->output != state)
       this->writes.push_back({this->now, state});
     this->output = state;
   }
-  void save_color_(uint8_t color) override {
+  void save_color(uint8_t color) override {
     this->saved_color = color;
     this->saves++;
   }
-  void schedule_(Timer timer, uint32_t delay) override { this->timers[timer] = this->now + delay; }
-  void cancel_(Timer timer) override { this->timers.erase(timer); }
-  bool target_state_() override { return this->light_on; }
-  uint32_t effect_index_() override { return this->effect; }
-  void select_effect_(uint8_t index) override {
+  void schedule_timer(Timer timer, uint32_t delay) override { this->timers[timer] = this->now + delay; }
+  void cancel_timer(Timer timer) override { this->timers.erase(timer); }
+  bool target_state() override { return this->light_on; }
+  uint32_t effect_index() override { return this->effect; }
+  void select_effect(uint8_t index) override {
     this->selected_effects.push_back(index);
     this->set_light(true, index);
   }
-  void turn_on_delayed_(uint32_t remaining) override { this->delays.push_back(remaining); }
-  void color_reset_started_(uint8_t target) override { this->resets_started.push_back(target); }
+  void on_turn_on_delayed(uint32_t remaining) override { this->delays.push_back(remaining); }
+  void on_color_reset_started(uint8_t target) override { this->resets_started.push_back(target); }
 };
 
 static constexpr uint32_t MIN_OFF = 5500;

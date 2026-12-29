@@ -60,42 +60,42 @@ void PowerCyclePoolLightOutput::color_reset() {
   }
 }
 
-uint32_t PowerCyclePoolLightOutput::now_() { return millis(); }
+uint32_t PowerCyclePoolLightOutput::now_ms() { return millis(); }
 
-void PowerCyclePoolLightOutput::write_output_(bool state) { this->output_->set_state(state); }
+void PowerCyclePoolLightOutput::write_output(bool state) { this->output_->set_state(state); }
 
-void PowerCyclePoolLightOutput::save_color_(uint8_t color) { this->color_pref_.save(&color); }
+void PowerCyclePoolLightOutput::save_color(uint8_t color) { this->color_pref_.save(&color); }
 
 // The scheduler ids are the Timer values.
-void PowerCyclePoolLightOutput::schedule_(Timer timer, uint32_t delay) {
+void PowerCyclePoolLightOutput::schedule_timer(Timer timer, uint32_t delay) {
   this->set_timeout(static_cast<uint32_t>(timer), delay, [this, timer]() { this->on_timer(timer); });
 }
 
-void PowerCyclePoolLightOutput::cancel_(Timer timer) { this->cancel_timeout(static_cast<uint32_t>(timer)); }
+void PowerCyclePoolLightOutput::cancel_timer(Timer timer) { this->cancel_timeout(static_cast<uint32_t>(timer)); }
 
-bool PowerCyclePoolLightOutput::target_state_() {
-  bool target_state;
-  this->state_->current_values_as_binary(&target_state);
-  return target_state;
+bool PowerCyclePoolLightOutput::target_state() {
+  bool on;
+  this->state_->current_values_as_binary(&on);
+  return on;
 }
 
-uint32_t PowerCyclePoolLightOutput::effect_index_() { return this->state_->get_current_effect_index(); }
+uint32_t PowerCyclePoolLightOutput::effect_index() { return this->state_->get_current_effect_index(); }
 
-void PowerCyclePoolLightOutput::select_effect_(uint8_t index) {
+void PowerCyclePoolLightOutput::select_effect(uint8_t index) {
   auto call = this->state_->turn_on();
   call.set_effect(index);
   call.perform();
 }
 
-void PowerCyclePoolLightOutput::turn_on_delayed_(uint32_t remaining) {
+void PowerCyclePoolLightOutput::on_turn_on_delayed(uint32_t remaining) {
   ESP_LOGD(TAG, "Delaying turn on by %" PRIu32 "ms to satisfy the minimum off time", remaining);
 }
 
-void PowerCyclePoolLightOutput::color_stepped_(uint8_t current, uint8_t target) {
+void PowerCyclePoolLightOutput::on_color_stepped(uint8_t current, uint8_t target) {
   ESP_LOGV(TAG, "Color change step: current=%u, target=%u", current, target);
 }
 
-void PowerCyclePoolLightOutput::color_reset_started_(uint8_t target) {
+void PowerCyclePoolLightOutput::on_color_reset_started(uint8_t target) {
   ESP_LOGI(TAG, "Starting color reset (target color: %u)", target);
 }
 
