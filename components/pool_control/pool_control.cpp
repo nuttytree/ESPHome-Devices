@@ -41,6 +41,14 @@ bool Equipment::interlocked_() const {
   return false;
 }
 
+Signal Equipment::feedback_signal_() const {
+#ifdef USE_BINARY_SENSOR
+  if (this->feedback_sensor_ != nullptr && this->feedback_sensor_->has_state())
+    return this->feedback_sensor_->state ? Signal::ON : Signal::OFF;
+#endif
+  return Signal::UNKNOWN;
+}
+
 void Equipment::write_output_(bool on, bool force) {
   if (this->output_written_ && this->output_state_ == on && !force)
     return;
@@ -61,6 +69,7 @@ void Equipment::publish_status_(Status status, Problem warning, bool problem, bo
     if (this->status_text_sensor_ != nullptr)
       this->status_text_sensor_->publish_state(status_to_string(status));
 #endif
+    this->state_callback_.call(status_to_string(status));
   }
   if (force || problem != this->published_problem_) {
     this->published_problem_ = problem;
@@ -130,9 +139,14 @@ void Pump::dump_config_() {
                   "    Max Retries: %u",
                   this->prime_timeout_ms_, this->loss_timeout_ms_, this->retry_delay_ms_, this->max_retries_);
   }
+#ifdef USE_BINARY_SENSOR
+  if (this->feedback_sensor_ != nullptr)
+    ESP_LOGCONFIG(TAG, "    Feedback Timeout: %" PRIu32 " ms", this->feedback_timeout_ms_);
+#endif
 }
 
 void Pump::sample_(uint64_t now) {
+  this->set_feedback(this->feedback_signal_());
 #ifdef USE_BINARY_SENSOR
   if (this->flow_sensor_ != nullptr) {
     if (!this->flow_sensor_->has_state()) {
@@ -243,10 +257,28 @@ void Pump::publish_(bool force) {
 
 #ifdef USE_POOL_CONTROL_HEATER
 void Heater::setup_() {
+  this->pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_);
+  uint8_t saved = 0;
+  if (this->pref_.load(&saved)) {
+    // Only the reasons a heater can latch; anything else is not ours
+    const auto reason = static_cast<Problem>(saved);
+    if (reason == Problem::HIGH_RETURN_TEMPERATURE || reason == Problem::MAX_HEATING_TIME ||
+        reason == Problem::NOT_HEATING) {
+      this->restore_fault(reason);
+      this->saved_fault_ = reason;
+    }
+  }
+  // Timestamp every reading: a sensor that has stopped publishing must not be trusted.
   this->temperature_sensor_->add_on_state_callback([this](float) {
     this->temperature_seen_ms_ = millis_64();
     this->temperature_seen_ = true;
   });
+  if (this->return_temperature_sensor_ != nullptr) {
+    this->return_temperature_sensor_->add_on_state_callback([this](float) {
+      this->return_temperature_seen_ms_ = millis_64();
+      this->return_temperature_seen_ = true;
+    });
+  }
   this->write_output_(false, true);
 }
 
@@ -264,16 +296,66 @@ void Heater::dump_config_() {
                 this->name_, static_cast<Pump *>(this->upstream_)->get_name(), this->settle_time_ms_,
                 this->cooldown_time_ms_, this->min_on_ms_, this->min_off_ms_, this->deadband_, this->overrun_,
                 YESNO(this->start_pump_));
+  if (this->return_temperature_sensor_ != nullptr) {
+    ESP_LOGCONFIG(TAG,
+                  "    Max Return Temperature: %.1f°C\n"
+                  "    Ignition Timeout: %" PRIu32 " ms\n"
+                  "    Min Temperature Rise: %.2f°C\n"
+                  "    Not Heating Action: %s",
+                  this->max_return_, this->ignition_timeout_ms_, this->min_rise_,
+                  this->not_heating_fault_ ? "fault" : "warn");
+  }
+  if (this->max_heating_ms_ > 0)
+    ESP_LOGCONFIG(TAG, "    Max Heating Time: %" PRIu32 " ms", this->max_heating_ms_);
+#ifdef USE_BINARY_SENSOR
+  if (this->feedback_sensor_ != nullptr)
+    ESP_LOGCONFIG(TAG, "    Feedback Timeout: %" PRIu32 " ms", this->feedback_timeout_ms_);
+#endif
 }
 
 void Heater::sample_(uint64_t now) {
   const float temperature = this->temperature_sensor_->state;
   const bool stale = !this->temperature_seen_ || now - this->temperature_seen_ms_ > this->temperature_timeout_ms_;
   this->set_temperature(stale ? NAN : temperature);
+  if (this->return_temperature_sensor_ != nullptr) {
+    const bool return_stale =
+        !this->return_temperature_seen_ || now - this->return_temperature_seen_ms_ > this->temperature_timeout_ms_;
+    this->set_return_temperature(return_stale ? NAN : this->return_temperature_sensor_->state);
+  }
+  this->set_feedback(this->feedback_signal_());
+}
+
+void Heater::command_reset_fault() {
+  if (!this->has_fault())
+    return;
+  ESP_LOGI(TAG, "'%s': fault reset", this->name_);
+  this->reset_fault();
+  this->save_();
+}
+
+void Heater::save_() {
+  const Problem fault = this->has_fault() ? this->problem() : Problem::NONE;
+  if (fault == this->saved_fault_)
+    return;
+  this->saved_fault_ = fault;
+  const auto saved = static_cast<uint8_t>(fault);
+  this->pref_.save(&saved);
+  // This changes only when a fault latches or is cleared, so write it through at once.
+  global_preferences->sync();
 }
 
 void Heater::publish_(bool force) {
-  this->publish_status_(this->status(), this->problem(), this->has_problem(), force);
+  const bool fault = this->has_fault();
+  if (fault != this->published_fault_) {
+    if (fault) {
+      const char *reason = problem_to_string(this->problem());
+      ESP_LOGE(TAG, "'%s' fault: %s, latched until reset", this->name_, reason);
+      this->parent_->fault_callback_.call(this->name_, reason);
+    }
+    this->published_fault_ = fault;
+  }
+  this->publish_status_(this->status(), fault ? Problem::NONE : this->problem(), this->has_problem(), force);
+  this->save_();
   this->update_callback_.call();
 }
 #endif  // USE_POOL_CONTROL_HEATER

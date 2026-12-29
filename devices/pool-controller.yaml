@@ -117,6 +117,11 @@ button:
     reset_fault:
       name: Reset Fault
       device_id: cleaner_pump_device
+  - platform: pool_control
+    heater_id: heater
+    reset_fault:
+      name: Reset Fault
+      device_id: heater_device
 
 climate:
   - platform: pool_control
@@ -236,6 +241,13 @@ pool_control:
       temperature_sensor: water_temp
       settle_time: 60s
       cooldown_time: 10min
+      # The probe after the heater: stop if the water comes out too hot, or if the
+      # heater has fired for the ignition timeout and it comes out no warmer.
+      return_temperature_sensor: return_temp
+      max_return_temperature: 104°F
+      ignition_timeout: 5min
+      min_temperature_rise: 2°F
+      not_heating_action: fault
 
 select:
   - platform: pool_control

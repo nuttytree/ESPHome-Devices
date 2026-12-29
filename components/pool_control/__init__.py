@@ -19,6 +19,7 @@ from esphome.const import (
     CONF_ID,
     CONF_MODE,
     CONF_NAME,
+    CONF_ON_STATE,
     CONF_OUTPUT,
     CONF_TIME_ID,
 )
@@ -35,18 +36,25 @@ CONF_COOLDOWN_TIME = "cooldown_time"
 CONF_CURRENT_ON_THRESHOLD = "current_on_threshold"
 CONF_CURRENT_SENSOR = "current_sensor"
 CONF_END = "end"
+CONF_FEEDBACK_SENSOR = "feedback_sensor"
+CONF_FEEDBACK_TIMEOUT = "feedback_timeout"
 CONF_FLOW_SENSOR = "flow_sensor"
 CONF_HEAT_DEADBAND = "heat_deadband"
 CONF_HEAT_OVERRUN = "heat_overrun"
 CONF_HEATER_ID = "heater_id"
 CONF_HEATERS = "heaters"
+CONF_IGNITION_TIMEOUT = "ignition_timeout"
 CONF_INTERLOCKS = "interlocks"
 CONF_LEAD_TIME = "lead_time"
 CONF_LOSS_TIMEOUT = "loss_timeout"
+CONF_MAX_HEATING_TIME = "max_heating_time"
 CONF_MAX_RETRIES = "max_retries"
+CONF_MAX_RETURN_TEMPERATURE = "max_return_temperature"
 CONF_MIN_OFF_TIME = "min_off_time"
 CONF_MIN_ON_TIME = "min_on_time"
+CONF_MIN_TEMPERATURE_RISE = "min_temperature_rise"
 CONF_MINUTES_PER_HOUR = "minutes_per_hour"
+CONF_NOT_HEATING_ACTION = "not_heating_action"
 CONF_NOT_RUNNING_ACTION = "not_running_action"
 CONF_ON_FAULT = "on_fault"
 CONF_ON_WARNING = "on_warning"
@@ -57,6 +65,7 @@ CONF_PUMP_ID = "pump_id"
 CONF_PUMPS = "pumps"
 CONF_REQUIRES = "requires"
 CONF_RETRY_DELAY = "retry_delay"
+CONF_RETURN_TEMPERATURE_SENSOR = "return_temperature_sensor"
 CONF_RUN_ON_TIME = "run_on_time"
 CONF_SCHEDULE_OFFSET = "schedule_offset"
 CONF_SCHEDULES = "schedules"
@@ -220,6 +229,38 @@ SCHEDULE_SCHEMA = cv.All(
 
 INTERLOCKS_SCHEMA = cv.ensure_list(cv.use_id(binary_sensor.BinarySensor))
 
+# What a pump and a heater have in common besides their output
+EQUIPMENT_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_INTERLOCKS): INTERLOCKS_SCHEMA,
+        cv.Optional(CONF_FEEDBACK_SENSOR): cv.use_id(binary_sensor.BinarySensor),
+        cv.Optional(CONF_FEEDBACK_TIMEOUT): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_ON_STATE): automation.validate_automation({}),
+    }
+)
+
+# Defaults of options that are only allowed next to the sensor they belong to, so that
+# writing one without the sensor is an error and not silently ignored
+DEFAULT_FEEDBACK_TIMEOUT_MS = 5000
+DEFAULT_MAX_RETURN_TEMPERATURE = 40.0  # 104 °F
+DEFAULT_IGNITION_TIMEOUT_MS = 5 * 60 * 1000
+DEFAULT_MIN_TEMPERATURE_RISE = 2 / 1.8  # 2 °F
+
+
+def _requires_key(needed: str, *keys: str):
+    """Reject any of `keys` in a config that does not have `needed`."""
+
+    def validate(config: ConfigType) -> ConfigType:
+        if needed in config:
+            return config
+        for key in keys:
+            if key in config:
+                raise cv.Invalid(f"{key} needs {needed} to be set", path=[key])
+        return config
+
+    return validate
+
+
 PUMP_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.declare_id(Pump),
@@ -266,7 +307,6 @@ PUMP_SCHEMA = cv.Schema(
         cv.Optional(
             CONF_MIN_OFF_TIME, default="60s"
         ): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_INTERLOCKS): INTERLOCKS_SCHEMA,
         cv.Optional(CONF_SCHEDULE_OFFSET, default="0min"): cv.All(
             cv.positive_time_period_minutes,
             cv.Range(max=cv.TimePeriod(minutes=59)),
@@ -277,7 +317,8 @@ PUMP_SCHEMA = cv.Schema(
             _validate_schedules,
         ),
     }
-)
+).extend(EQUIPMENT_SCHEMA)
+PUMP_SCHEMA.add_extra(_requires_key(CONF_FEEDBACK_SENSOR, CONF_FEEDBACK_TIMEOUT))
 
 HEATER_SCHEMA = cv.Schema(
     {
@@ -307,8 +348,28 @@ HEATER_SCHEMA = cv.Schema(
         cv.Optional(CONF_HEAT_OVERRUN, default="0.5°F"): cv.All(
             cv.temperature_delta, cv.Range(min=0.0)
         ),
-        cv.Optional(CONF_INTERLOCKS): INTERLOCKS_SCHEMA,
+        cv.Optional(CONF_RETURN_TEMPERATURE_SENSOR): cv.use_id(sensor.Sensor),
+        cv.Optional(CONF_MAX_RETURN_TEMPERATURE): cv.temperature,
+        cv.Optional(CONF_IGNITION_TIMEOUT): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_MIN_TEMPERATURE_RISE): cv.All(
+            cv.temperature_delta, cv.Range(min=0.0)
+        ),
+        cv.Optional(CONF_NOT_HEATING_ACTION): cv.one_of("warn", "fault", lower=True),
+        cv.Optional(CONF_MAX_HEATING_TIME): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=cv.TimePeriod(minutes=1)),
+        ),
     }
+).extend(EQUIPMENT_SCHEMA)
+HEATER_SCHEMA.add_extra(_requires_key(CONF_FEEDBACK_SENSOR, CONF_FEEDBACK_TIMEOUT))
+HEATER_SCHEMA.add_extra(
+    _requires_key(
+        CONF_RETURN_TEMPERATURE_SENSOR,
+        CONF_MAX_RETURN_TEMPERATURE,
+        CONF_IGNITION_TIMEOUT,
+        CONF_MIN_TEMPERATURE_RISE,
+        CONF_NOT_HEATING_ACTION,
+    )
 )
 
 
@@ -401,6 +462,26 @@ async def _interlocks(config: ConfigType) -> list[cg.MockObj] | None:
     return [await cg.get_variable(interlock) for interlock in config[CONF_INTERLOCKS]]
 
 
+async def _equipment_to_code(var: cg.MockObj, config: ConfigType) -> None:
+    """The options a pump and a heater share."""
+    await cg.add_variable(var.set_output, config[CONF_OUTPUT])
+    cg.add_optional(var.set_interlocks, await _interlocks(config))
+    if CONF_FEEDBACK_SENSOR in config:
+        await cg.add_variable(var.set_feedback_sensor, config[CONF_FEEDBACK_SENSOR])
+        timeout = config.get(CONF_FEEDBACK_TIMEOUT)
+        cg.add(
+            var.set_feedback_timeout(
+                DEFAULT_FEEDBACK_TIMEOUT_MS
+                if timeout is None
+                else timeout.total_milliseconds
+            )
+        )
+    for conf in config.get(CONF_ON_STATE, []):
+        await automation.build_callback_automation(
+            var, "add_on_state_callback", [(cg.const_char_ptr, "status")], conf
+        )
+
+
 async def _pump_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     pump_id: ID = config[CONF_ID]
     var = cg.new_Pvariable(pump_id)
@@ -408,7 +489,7 @@ async def _pump_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     cg.add(var.set_name(pump_id.id))
     # The saved mode, schedule and latched fault follow the id, like an entity's state does
     cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN}.pump.{pump_id.id}")))
-    await cg.add_variable(var.set_output, config[CONF_OUTPUT])
+    await _equipment_to_code(var, config)
     if (requires := config.get(CONF_REQUIRES)) is not None:
         await cg.add_variable(var.set_upstream, requires[CONF_PUMP])
         cg.add(var.set_lead_time(requires[CONF_LEAD_TIME].total_milliseconds))
@@ -430,7 +511,6 @@ async def _pump_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     )
     cg.add(var.set_min_on_time(config[CONF_MIN_ON_TIME].total_milliseconds))
     cg.add(var.set_min_off_time(config[CONF_MIN_OFF_TIME].total_milliseconds))
-    cg.add_optional(var.set_interlocks, await _interlocks(config))
     cg.add(var.set_schedule_offset(config[CONF_SCHEDULE_OFFSET].total_minutes))
     schedules = config.get(CONF_SCHEDULES, [])
     cg.add(var.set_schedule_count(len(schedules)))
@@ -453,7 +533,9 @@ async def _heater_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     var = cg.new_Pvariable(heater_id)
     cg.add(var.set_parent(hub))
     cg.add(var.set_name(heater_id.id))
-    await cg.add_variable(var.set_output, config[CONF_OUTPUT])
+    # A latched fault follows the id, like an entity's state does
+    cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN}.heater.{heater_id.id}")))
+    await _equipment_to_code(var, config)
     await cg.add_variable(var.set_upstream, config[CONF_REQUIRES])
     await cg.add_variable(var.set_temperature_sensor, config[CONF_TEMPERATURE_SENSOR])
     cg.add(
@@ -466,7 +548,35 @@ async def _heater_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     cg.add(var.set_min_off_time(config[CONF_MIN_OFF_TIME].total_milliseconds))
     cg.add(var.set_heat_deadband(config[CONF_HEAT_DEADBAND]))
     cg.add(var.set_heat_overrun(config[CONF_HEAT_OVERRUN]))
-    cg.add_optional(var.set_interlocks, await _interlocks(config))
+    if CONF_RETURN_TEMPERATURE_SENSOR in config:
+        await cg.add_variable(
+            var.set_return_temperature_sensor, config[CONF_RETURN_TEMPERATURE_SENSOR]
+        )
+        cg.add(
+            var.set_max_return_temperature(
+                config.get(CONF_MAX_RETURN_TEMPERATURE, DEFAULT_MAX_RETURN_TEMPERATURE)
+            )
+        )
+        ignition = config.get(CONF_IGNITION_TIMEOUT)
+        cg.add(
+            var.set_ignition_timeout(
+                DEFAULT_IGNITION_TIMEOUT_MS
+                if ignition is None
+                else ignition.total_milliseconds
+            )
+        )
+        cg.add(
+            var.set_min_temperature_rise(
+                config.get(CONF_MIN_TEMPERATURE_RISE, DEFAULT_MIN_TEMPERATURE_RISE)
+            )
+        )
+        cg.add(
+            var.set_not_heating_fault(
+                config.get(CONF_NOT_HEATING_ACTION, "warn") == "fault"
+            )
+        )
+    if (max_heating := config.get(CONF_MAX_HEATING_TIME)) is not None:
+        cg.add(var.set_max_heating_time(max_heating.total_milliseconds))
     cg.add(hub.register_heater(var))
 
 
@@ -552,6 +662,24 @@ automation.register_apply_action(
     "pool_control.pump.reset_fault",
     PUMP_ACTION_SCHEMA,
     automation.ApplyCall("command_reset_fault()"),
+)
+
+HEATER_ACTION_SCHEMA = automation.maybe_simple_id(
+    {
+        cv.Required(CONF_ID): cv.use_id(Heater),
+    }
+)
+
+automation.register_apply_action(
+    "pool_control.heater.reset_fault",
+    HEATER_ACTION_SCHEMA,
+    automation.ApplyCall("command_reset_fault()"),
+)
+
+automation.register_apply_condition(
+    "pool_control.heater.has_fault",
+    HEATER_ACTION_SCHEMA,
+    "has_fault()",
 )
 
 automation.register_apply_action(

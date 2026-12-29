@@ -22,10 +22,12 @@ esphome:
           id: cleaner_pump
           duration: 2h
       - pool_control.pump.reset_fault: main_pump
+      - pool_control.heater.reset_fault: pool_heater
       - if:
           condition:
             and:
               - pool_control.pump.is_running: main_pump
+              - pool_control.heater.has_fault: pool_heater
               - not:
                   pool_control.pump.has_fault: cleaner_pump
           then:
@@ -90,6 +92,12 @@ pool_control:
       min_off_time: 2min
       schedule_offset: 15min
       interlocks: [cover_closed]
+      feedback_sensor: cleaner_contactor
+      feedback_timeout: 8s
+      on_state:
+        - logger.log:
+            format: "cleaner: %s"
+            args: [status]
       schedules:
         - name: Daily
           windows:
@@ -107,6 +115,7 @@ pool_control:
       retry_delay: 10min
       max_retries: 3
       unexpected_flow_timeout: 1min
+      feedback_sensor: main_contactor
       schedules:
         - name: Summer
           windows:
@@ -136,6 +145,19 @@ pool_control:
       heat_deadband: 1°F
       heat_overrun: 0.5°C
       interlocks: [cover_closed]
+      return_temperature_sensor: return_temperature
+      max_return_temperature: 100°F
+      ignition_timeout: 4min
+      min_temperature_rise: 3°F
+      not_heating_action: fault
+      max_heating_time: 12h
+      feedback_sensor: heater_contactor
+      feedback_timeout: 3s
+      on_state:
+        then:
+          - logger.log:
+              format: "heater: %s"
+              args: [status]
 
 binary_sensor:
   - platform: template
@@ -146,6 +168,12 @@ binary_sensor:
     id: emergency_stop
   - platform: template
     id: cover_closed
+  - platform: template
+    id: main_contactor
+  - platform: template
+    id: cleaner_contactor
+  - platform: template
+    id: heater_contactor
   - platform: pool_control
     pump_id: main_pump
     running:
@@ -173,6 +201,10 @@ sensor:
     unit_of_measurement: °C
     device_class: temperature
     accuracy_decimals: 2
+  - platform: template
+    id: return_temperature
+    unit_of_measurement: °C
+    device_class: temperature
   - platform: template
     id: ph_raw
     icon: mdi:ph
@@ -242,6 +274,11 @@ button:
     pump_id: cleaner_pump
     reset_fault:
       name: Cleaner Reset Fault
+  - platform: pool_control
+    heater_id: pool_heater
+    reset_fault:
+      name: Reset Fault
+      device_id: heater_device
 
 climate:
   - platform: pool_control

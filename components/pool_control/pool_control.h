@@ -44,13 +44,23 @@ class Equipment : public Parented<PoolControl> {
     this->interlocks_ = interlocks;
   }
   void set_problem_binary_sensor(binary_sensor::BinarySensor *sensor) { this->problem_binary_sensor_ = sensor; }
+  /// An input that shows what the relay or its contactor is actually doing.
+  void set_feedback_sensor(binary_sensor::BinarySensor *sensor) { this->feedback_sensor_ = sensor; }
 #endif
 #ifdef USE_TEXT_SENSOR
   void set_status_text_sensor(text_sensor::TextSensor *sensor) { this->status_text_sensor_ = sensor; }
 #endif
 
+  /// Called with the new status text whenever the status changes.
+  template<typename F> void add_on_state_callback(F &&callback) {
+    this->state_callback_.add(std::forward<F>(callback));
+  }
+
  protected:
   friend class PoolControl;
+
+  /// The feedback input as the core wants it; UNKNOWN without one or before its first state.
+  Signal feedback_signal_() const;
 
   /// True if any interlock is active. An interlock that has no state yet counts as active.
   bool interlocked_() const;
@@ -59,11 +69,13 @@ class Equipment : public Parented<PoolControl> {
   /// Log and publish the status and problem state when they change, and fire on_warning.
   void publish_status_(Status status, Problem warning, bool problem, bool force);
 
+  LazyCallbackManager<void(const char *)> state_callback_;
   const char *name_{""};
   output::BinaryOutput *output_{nullptr};
 #ifdef USE_BINARY_SENSOR
   FixedVector<binary_sensor::BinarySensor *> interlocks_;
   binary_sensor::BinarySensor *problem_binary_sensor_{nullptr};
+  binary_sensor::BinarySensor *feedback_sensor_{nullptr};
 #endif
 #ifdef USE_TEXT_SENSOR
   text_sensor::TextSensor *status_text_sensor_{nullptr};
@@ -166,6 +178,14 @@ class Heater final : public HeaterCore, public Equipment {
  public:
   void set_temperature_sensor(sensor::Sensor *sensor) { this->temperature_sensor_ = sensor; }
   void set_temperature_timeout(uint32_t ms) { this->temperature_timeout_ms_ = ms; }
+  void set_return_temperature_sensor(sensor::Sensor *sensor) {
+    this->return_temperature_sensor_ = sensor;
+    this->set_has_return_sensor(true);
+  }
+  void set_preference_key(uint32_t key) { this->preference_key_ = key; }
+
+  /// Clear a fault, save that it is gone and say so in the log.
+  void command_reset_fault();
 
   /// Called after every tick, for the climate entity to pick up what changed.
   template<typename F> void add_on_update_callback(F &&callback) {
@@ -179,12 +199,21 @@ class Heater final : public HeaterCore, public Equipment {
   void dump_config_();
   void sample_(uint64_t now);
   void publish_(bool force);
+  /// Save the fault, or that there is none, when that has changed.
+  void save_();
 
   LazyCallbackManager<void()> update_callback_;
+  ESPPreferenceObject pref_;
   sensor::Sensor *temperature_sensor_{nullptr};
+  sensor::Sensor *return_temperature_sensor_{nullptr};
   uint64_t temperature_seen_ms_{0};
+  uint64_t return_temperature_seen_ms_{0};
   uint32_t temperature_timeout_ms_{120000};
+  uint32_t preference_key_{0};
+  Problem saved_fault_{Problem::NONE};
   bool temperature_seen_{false};
+  bool return_temperature_seen_{false};
+  bool published_fault_{false};
 };
 #endif  // USE_POOL_CONTROL_HEATER
 
@@ -216,7 +245,7 @@ class PoolControl final : public Component, public PoolCore {
   /// Open every relay now and set every pump and heater to off.
   void command_stop_all();
 
-  /// Called with the device name and the reason when a pump is stopped by a fault.
+  /// Called with the device name and the reason when a pump or heater is stopped by a fault.
   template<typename F> void add_on_fault_callback(F &&callback) {
     this->fault_callback_.add(std::forward<F>(callback));
   }
@@ -228,6 +257,9 @@ class PoolControl final : public Component, public PoolCore {
  protected:
   friend class Equipment;
   friend class Pump;
+#ifdef USE_POOL_CONTROL_HEATER
+  friend class Heater;
+#endif
 
   Pump *pump_at_(size_t index) const { return static_cast<Pump *>(this->pump(index)); }
 #ifdef USE_POOL_CONTROL_HEATER

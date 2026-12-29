@@ -399,9 +399,11 @@ Actions: `pool_control.pump.set_mode`, `pool_control.pump.run_for`, `pool_contro
 **As implemented.** The sketch above was written before the code. The settled names and every option are in the component's [README](../../components/pool_control/README.md); where the two differ, the README is right. The differences:
 
 - Entities are keyed under their platform entry (`switch: - platform: pool_control`, `pump_id: ...`, `pump: {name: ...}`), the way ESPHome hubs expose several entities, not one entity per entry.
-- The fault actions and conditions are per pump: `pool_control.pump.reset_fault` and `pool_control.pump.has_fault`.
+- The fault actions and conditions are per pump or heater: `pool_control.pump.reset_fault`, `pool_control.pump.has_fault`, `pool_control.heater.reset_fault` and `pool_control.heater.has_fault`.
 - There is a `stop_all` button as well as the action.
-- Not implemented yet: `return_temperature_sensor` and the checks that use it (H-11 to H-13), the per-equipment `on_state` trigger, and a heater fault reset (a heater raises warnings only; it has no latched fault to reset).
+- A heater fault (H-11, H-13) is never retried: it latches at once, survives a restart, and is cleared by a reset or by switching the heater off. The "not heating" check (H-12) takes its minimum rise from `min_temperature_rise`, and `not_heating_action: fault` turns its warning into such a fault.
+- `on_state` passes the new status text as `status`.
+- S-6: no ESPHome output reports a failed write, so the failure is detected one step later, by an optional `feedback_sensor` per pump and heater that shows what the relay is really doing. A disagreement that lasts for `feedback_timeout` is a warning. The periodic re-assertion of every relay is as designed.
 
 ---
 

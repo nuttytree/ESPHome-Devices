@@ -63,6 +63,13 @@ void PoolControlClimate::control(const climate::ClimateCall &call) {
 bool PoolControlClimate::sync_() {
   bool changed = false;
 
+  // The heater can leave heat mode on its own: stop all switches it off.
+  const climate::ClimateMode mode = this->parent_->heat() ? climate::CLIMATE_MODE_HEAT : climate::CLIMATE_MODE_OFF;
+  if (mode != this->mode) {
+    this->mode = mode;
+    changed = true;
+  }
+
   climate::ClimateAction action = climate::CLIMATE_ACTION_IDLE;
   if (this->parent_->relay()) {
     action = climate::CLIMATE_ACTION_HEATING;
