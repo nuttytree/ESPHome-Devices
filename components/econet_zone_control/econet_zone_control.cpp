@@ -13,23 +13,32 @@ namespace esphome::econet_zone_control {
 ESPHOME_LOG_TAG(TAG, "econet_zone_control");
 
 namespace {
-inline float fahrenheit_to_celsius(float f) { return (f - 32.0f) * 5.0f / 9.0f; }
-inline float celsius_to_fahrenheit(float c) { return c * 9.0f / 5.0f + 32.0f; }
-
 // Maps the operating mode datapoint's text to the action it reports. Done once when the
 // datapoint arrives, so the string itself never has to be kept.
-climate::ClimateAction action_from_operating_mode(const std::string &state) {
-  // "Off" is matched first and deliberately shares the fallback's body: it must win over a
-  // state string that also contains another keyword, so it cannot be folded into the else.
-  if (state.find("Off") != std::string::npos)  // NOLINT(bugprone-branch-clone)
-    return climate::CLIMATE_ACTION_IDLE;
-  if (state.find("Heat") != std::string::npos)
-    return climate::CLIMATE_ACTION_HEATING;
-  if (state.find("Cool") != std::string::npos)
-    return climate::CLIMATE_ACTION_COOLING;
-  if (state.find("Fan") != std::string::npos)
-    return climate::CLIMATE_ACTION_FAN;
-  return climate::CLIMATE_ACTION_IDLE;
+climate::ClimateAction climate_action_from_operating_mode(const std::string &state) {
+  switch (action_from_operating_mode(state)) {
+    case OperatingAction::HEATING:
+      return climate::CLIMATE_ACTION_HEATING;
+    case OperatingAction::COOLING:
+      return climate::CLIMATE_ACTION_COOLING;
+    case OperatingAction::FAN:
+      return climate::CLIMATE_ACTION_FAN;
+    case OperatingAction::IDLE:
+    default:
+      return climate::CLIMATE_ACTION_IDLE;
+  }
+}
+
+ActionClass action_class(climate::ClimateAction action) {
+  switch (action) {
+    case climate::CLIMATE_ACTION_OFF:
+      return ActionClass::OFF;
+    case climate::CLIMATE_ACTION_IDLE:
+    case climate::CLIMATE_ACTION_FAN:
+      return ActionClass::IDLE;
+    default:
+      return ActionClass::ACTIVE;
+  }
 }
 }  // namespace
 
@@ -148,7 +157,7 @@ void EcoNetZoneControl::setup() {
         this->operating_mode_id_, this->request_mod_, this->request_once_,
         [this](const econet::EconetDatapoint &dp) {
           ESP_LOGV(TAG, "Operating mode datapoint: %s", dp.value_string.c_str());
-          this->operating_mode_action_ = action_from_operating_mode(dp.value_string);
+          this->operating_mode_action_ = climate_action_from_operating_mode(dp.value_string);
           this->update_current_action_();
         },
         false, this->src_adr_);
@@ -255,7 +264,7 @@ void EcoNetZoneControl::update_zones_() {
 
     if (!std::isnan(this->primary_zone_->cached_target_low_f)) {
       float new_low_c = fahrenheit_to_celsius(this->primary_zone_->cached_target_low_f);
-      if (std::isnan(this->target_temperature_low) || std::abs(new_low_c - this->target_temperature_low) > 0.05f) {
+      if (target_changed(new_low_c, this->target_temperature_low)) {
         this->target_temperature_low = new_low_c;
         state_changed = true;
       }
@@ -263,7 +272,7 @@ void EcoNetZoneControl::update_zones_() {
 
     if (!std::isnan(this->primary_zone_->cached_target_high_f)) {
       float new_high_c = fahrenheit_to_celsius(this->primary_zone_->cached_target_high_f);
-      if (std::isnan(this->target_temperature_high) || std::abs(new_high_c - this->target_temperature_high) > 0.05f) {
+      if (target_changed(new_high_c, this->target_temperature_high)) {
         this->target_temperature_high = new_high_c;
         state_changed = true;
       }
@@ -272,16 +281,11 @@ void EcoNetZoneControl::update_zones_() {
 
   // 2. Current temperature — average across all zones
   {
-    float sum = 0.0f;
-    int count = 0;
-    for (const auto &zone : this->zones_) {
-      if (!std::isnan(zone.cached_temperature)) {
-        sum += zone.cached_temperature;
-        count++;
-      }
-    }
-    float avg = (count > 0) ? (sum / count) : NAN;
-    if (avg != this->current_temperature && !(std::isnan(avg) && std::isnan(this->current_temperature))) {
+    NanAverage average;
+    for (const auto &zone : this->zones_)
+      average.add(zone.cached_temperature);
+    float avg = average.result();
+    if (average_changed(avg, this->current_temperature)) {
       this->current_temperature = avg;
       state_changed = true;
     }
@@ -289,16 +293,11 @@ void EcoNetZoneControl::update_zones_() {
 
   // 3. Current humidity — average across all zones (if configured)
   if (this->current_humidity_id_ != nullptr && (*this->current_humidity_id_ != 0)) {
-    float sum = 0.0f;
-    int count = 0;
-    for (const auto &zone : this->zones_) {
-      if (!std::isnan(zone.cached_humidity)) {
-        sum += zone.cached_humidity;
-        count++;
-      }
-    }
-    float avg = (count > 0) ? (sum / count) : NAN;
-    if (avg != this->current_humidity && !(std::isnan(avg) && std::isnan(this->current_humidity))) {
+    NanAverage average;
+    for (const auto &zone : this->zones_)
+      average.add(zone.cached_humidity);
+    float avg = average.result();
+    if (average_changed(avg, this->current_humidity)) {
       this->current_humidity = avg;
       state_changed = true;
     }
@@ -315,9 +314,7 @@ void EcoNetZoneControl::update_zones_() {
         continue;
 
       if (this->target_temperature_low_id_ != nullptr && *this->target_temperature_low_id_ &&
-          !std::isnan(this->primary_zone_->cached_target_low_f) &&
-          (std::isnan(zone.cached_target_low_f) ||
-           std::abs(zone.cached_target_low_f - this->primary_zone_->cached_target_low_f) >= 0.1f)) {
+          zone_target_out_of_sync(zone.cached_target_low_f, this->primary_zone_->cached_target_low_f)) {
         ESP_LOGD(TAG, "Zone src_adr=0x%08" PRIX32 " target_low out of sync (%.1f vs %.1f°F), correcting", zone.src_adr,
                  zone.cached_target_low_f, this->primary_zone_->cached_target_low_f);
         this->parent_->set_float_datapoint_value(this->target_temperature_low_id_,
@@ -325,9 +322,7 @@ void EcoNetZoneControl::update_zones_() {
       }
 
       if (this->target_temperature_high_id_ != nullptr && *this->target_temperature_high_id_ &&
-          !std::isnan(this->primary_zone_->cached_target_high_f) &&
-          (std::isnan(zone.cached_target_high_f) ||
-           std::abs(zone.cached_target_high_f - this->primary_zone_->cached_target_high_f) >= 0.1f)) {
+          zone_target_out_of_sync(zone.cached_target_high_f, this->primary_zone_->cached_target_high_f)) {
         ESP_LOGD(TAG, "Zone src_adr=0x%08" PRIX32 " target_high out of sync (%.1f vs %.1f°F), correcting", zone.src_adr,
                  zone.cached_target_high_f, this->primary_zone_->cached_target_high_f);
         this->parent_->set_float_datapoint_value(this->target_temperature_high_id_,
@@ -352,24 +347,13 @@ void EcoNetZoneControl::update_current_action_() {
   if (new_action == this->action)
     return;
 
-  // Reset zone lock when leaving idle/fan so zones are re-evaluated fresh on re-entry
-  if ((this->action == climate::CLIMATE_ACTION_IDLE || this->action == climate::CLIMATE_ACTION_FAN) &&
-      new_action != climate::CLIMATE_ACTION_IDLE && new_action != climate::CLIMATE_ACTION_FAN) {
+  LockReset reset = lock_reset_for_transition(action_class(this->action), action_class(new_action));
+  if (reset == LockReset::ALL) {
     ESP_LOGD(TAG, "Exiting idle/fan state — resetting fan zone lock");
-    this->reset_fan_locks_();
-  }
-
-  // Reset fan mode debounce when entering idle/fan from an active state so the
-  // first temperature evaluation always writes immediately.  Zone selection lock
-  // is intentionally preserved — the hottest/coldest zones shouldn't have
-  // changed during the active cycle.
-  if ((new_action == climate::CLIMATE_ACTION_IDLE || new_action == climate::CLIMATE_ACTION_FAN) &&
-      this->action != climate::CLIMATE_ACTION_IDLE && this->action != climate::CLIMATE_ACTION_FAN &&
-      this->action != climate::CLIMATE_ACTION_OFF) {
+  } else if (reset == LockReset::DEBOUNCE) {
     ESP_LOGD(TAG, "Entering idle/fan from active state — resetting fan mode debounce");
-    this->last_fan_mode_ = 0xFF;
-    this->fan_mode_lock_until_ = 0;
   }
+  this->fan_locks_.apply(reset);
 
   this->action = new_action;
   this->update_zone_fan_mode_();
@@ -386,13 +370,7 @@ void EcoNetZoneControl::set_idle_fan_control(bool enabled) {
   this->update_zone_fan_mode_();
 }
 
-void EcoNetZoneControl::reset_fan_locks_() {
-  this->locked_min_zone_ = nullptr;
-  this->locked_max_zone_ = nullptr;
-  this->zone_lock_until_ = 0;
-  this->last_fan_mode_ = 0xFF;
-  this->fan_mode_lock_until_ = 0;
-}
+void EcoNetZoneControl::reset_fan_locks_() { this->fan_locks_.reset(); }
 
 void EcoNetZoneControl::update_zone_fan_mode_() {
   if (this->action == climate::CLIMATE_ACTION_OFF)
@@ -418,61 +396,47 @@ void EcoNetZoneControl::update_zone_fan_mode_() {
     // Zone lock: once zones are assigned, keep them for 15 minutes to prevent flip-flopping.
     // Speed adjustments still happen freely; only the zone selection is frozen.
     uint64_t now = millis_64();
-    if (this->locked_min_zone_ != nullptr && this->locked_max_zone_ != nullptr && now < this->zone_lock_until_) {
+    FanLocks &locks = this->fan_locks_;
+    if (locks.zones_locked(now)) {
       // Lock still active — use locked zones directly, skip the scan entirely
-      ESP_LOGV(TAG, "Fan zone lock active for %" PRIu64 " more seconds", (this->zone_lock_until_ - now) / 1000ull);
-      min_zone = this->locked_min_zone_;
-      max_zone = this->locked_max_zone_;
+      ESP_LOGV(TAG, "Fan zone lock active for %" PRIu64 " more seconds", (locks.zone_lock_until() - now) / 1000ull);
     } else {
       // Lock expired or not yet set — scan for hottest/coldest zones and lock them
-      for (const auto &zone : this->zones_) {
-        if (min_zone == nullptr || zone.cached_temperature < min_zone->cached_temperature)
-          min_zone = &zone;
-        if (max_zone == nullptr || zone.cached_temperature > max_zone->cached_temperature)
-          max_zone = &zone;
-      }
-      // The schema requires at least two zones, so the scan always assigns both; bail out
-      // rather than dereference null on the empty-zone path.
-      if (min_zone == nullptr || max_zone == nullptr)
+      size_t min_index = 0;
+      size_t max_index = 0;
+      // The schema requires at least two zones, so the scan always finds both; bail out
+      // rather than index an empty list.
+      if (!find_extreme_zones(
+              this->zones_.size(), [this](size_t i) { return this->zones_[i].cached_temperature; }, min_index,
+              max_index))
         return;
-      if (this->locked_min_zone_ != min_zone || this->locked_max_zone_ != max_zone) {
-        ESP_LOGD(TAG, "Fan zone lock set: min=0x%08" PRIX32 " max=0x%08" PRIX32 " for 15 minutes", min_zone->src_adr,
-                 max_zone->src_adr);
+      if (locks.lock_zones(min_index, max_index, now)) {
+        ESP_LOGD(TAG, "Fan zone lock set: min=0x%08" PRIX32 " max=0x%08" PRIX32 " for 15 minutes",
+                 this->zones_[min_index].src_adr, this->zones_[max_index].src_adr);
       }
-      this->locked_min_zone_ = min_zone;
-      this->locked_max_zone_ = max_zone;
-      this->zone_lock_until_ = now + (15ull * 60ull * 1000ull);
     }
+    min_zone = &this->zones_[locks.min_zone()];
+    max_zone = &this->zones_[locks.max_zone()];
 
     float delta = max_zone->cached_temperature - min_zone->cached_temperature;
-    // Find the entry with the highest minimum_temperature_delta still <= current delta
-    const FanModeEntry *best = nullptr;
-    for (const auto &entry : this->fan_modes_) {
-      if (entry.minimum_temperature_delta <= delta) {
-        if (best == nullptr || entry.minimum_temperature_delta > best->minimum_temperature_delta)
-          best = &entry;
-      }
-    }
-    fan_mode = (best != nullptr) ? best->id : this->automatic_fan_mode_;
+    uint8_t wanted =
+        select_fan_mode(delta, this->fan_modes_.begin(), this->fan_modes_.end(), this->automatic_fan_mode_);
 
-    // Fan mode change debounce (5 minutes).
-    // Allow the first write through unconditionally; after that, hold the current
-    // fan_mode for at least 5 minutes before switching to a new one.
-    if (this->last_fan_mode_ == 0xFF) {
-      // First application since boot or mode-change reset — write immediately.
-      this->last_fan_mode_ = fan_mode;
-      this->fan_mode_lock_until_ = now + (5ull * 60ull * 1000ull);
-    } else if (fan_mode != this->last_fan_mode_) {
-      if (now < this->fan_mode_lock_until_) {
-        ESP_LOGD(TAG, "Fan mode change %u->%u deferred: lock active for %" PRIu64 " more seconds", this->last_fan_mode_,
-                 fan_mode, (this->fan_mode_lock_until_ - now) / 1000ull);
-        fan_mode = this->last_fan_mode_;  // hold the current mode
-      } else {
-        ESP_LOGD(TAG, "Fan mode changing: %u->%u (lock released)", this->last_fan_mode_, fan_mode);
-        this->last_fan_mode_ = fan_mode;
-        this->fan_mode_lock_until_ = now + (5ull * 60ull * 1000ull);
-      }
+    // Fan mode change debounce (5 minutes). The first write since boot or a reset goes through
+    // unconditionally; after that the current fan mode is held for at least 5 minutes.
+    uint8_t previous = locks.last_fan_mode();
+    switch (locks.debounce(wanted, now)) {
+      case FanLocks::Debounce::DEFERRED:
+        ESP_LOGD(TAG, "Fan mode change %u->%u deferred: lock active for %" PRIu64 " more seconds", previous, wanted,
+                 (locks.fan_mode_lock_until() - now) / 1000ull);
+        break;
+      case FanLocks::Debounce::CHANGED:
+        ESP_LOGD(TAG, "Fan mode changing: %u->%u (lock released)", previous, wanted);
+        break;
+      default:
+        break;
     }
+    fan_mode = locks.last_fan_mode();
   }  // end IDLE/FAN block
 
   // Write to each zone: hottest and coldest get fan_mode, all others get automatic.
@@ -483,7 +447,7 @@ void EcoNetZoneControl::update_zone_fan_mode_() {
       // min_zone and max_zone are either both set or both null (all zones on automatic)
       bool use_fan_mode = min_zone != nullptr && (&zone == min_zone || &zone == max_zone);
       uint8_t target = use_fan_mode ? fan_mode : this->automatic_fan_mode_;
-      if (zone.*cache_field >= 0 && static_cast<uint8_t>(zone.*cache_field) == target)
+      if (fan_mode_matches(zone.*cache_field, target))
         continue;
       ESP_LOGD(TAG, "Zone src_adr=0x%08" PRIX32 " set %s to enum %u", zone.src_adr, dp_id, target);
       this->parent_->set_enum_datapoint_value(dp_id, target, zone.src_adr);

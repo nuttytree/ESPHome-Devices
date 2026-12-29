@@ -37,3 +37,14 @@ target_include_directories(pool_control_tests PRIVATE ${COMPONENTS_DIR}/pool_con
 target_compile_options(pool_control_tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(pool_control_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(pool_control_tests DISCOVERY_MODE PRE_TEST)
+
+# econet_zone_control: the decision logic in zone_core.cpp
+file(GLOB ECONET_ZONE_CONTROL_TESTS CONFIGURE_DEPENDS components/econet_zone_control/*.cpp)
+add_executable(econet_zone_control_tests
+  ${COMPONENTS_DIR}/econet_zone_control/zone_core.cpp
+  ${ECONET_ZONE_CONTROL_TESTS}
+)
+target_include_directories(econet_zone_control_tests PRIVATE ${COMPONENTS_DIR}/econet_zone_control)
+target_compile_options(econet_zone_control_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(econet_zone_control_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(econet_zone_control_tests DISCOVERY_MODE PRE_TEST)
