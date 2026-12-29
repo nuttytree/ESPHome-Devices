@@ -1,4 +1,5 @@
 #include "high_temp_water_heater.h"
+#include "high_temp_core.h"
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -6,17 +7,6 @@
 #include <cmath>
 
 namespace esphome::high_temp_water_heater {
-
-// NaN-safe, rounding-tolerant float comparison.
-// Uses a small epsilon (~0.1 °C / ~0.18 °F) to absorb protocol quantization
-// and unit-conversion rounding artifacts without masking real temperature changes
-static bool floats_equal(float a, float b) {
-  if (std::isnan(a) && std::isnan(b))
-    return true;
-  if (std::isnan(a) || std::isnan(b))
-    return false;
-  return std::abs(a - b) < 0.1f;
-}
 
 ESPHOME_LOG_TAG(TAG, "water_heater.high_temp_water_heater");
 
@@ -121,10 +111,8 @@ void HighTempWaterHeater::update_state_() {
   // configured, otherwise fall back to current_temperature_.
   float new_monitored;
   if (this->temperature_sensor_ != nullptr) {
-    float raw = this->temperature_sensor_->state;
-    float sensor_c =
-        (this->temperature_sensor_is_fahrenheit_ && !std::isnan(raw)) ? (raw - 32.0f) * (5.0f / 9.0f) : raw;
-    new_monitored = sensor_c + this->temperature_sensor_offset_;
+    new_monitored = monitored_temperature(this->temperature_sensor_->state, this->temperature_sensor_is_fahrenheit_,
+                                          this->temperature_sensor_offset_);
   } else {
     new_monitored = this->current_temperature_;
   }
@@ -146,45 +134,44 @@ void HighTempWaterHeater::apply_control_() {
     call.perform();
   }
 
-  // If we don't yet have valid temperatures, leave the source alone entirely.
-  // NaN target or monitored_temp means the source hasn't delivered values yet;
-  // forcing the source to OFF here would override any manually-set state and
-  // prevent heating from ever starting once the values arrive.
-  if (std::isnan(this->monitored_temp_) || std::isnan(this->target_temperature_)) {
-    ESP_LOGV(TAG, "apply_control_: waiting for values (monitored=%.1f, target=%.1f) — source untouched",
-             this->monitored_temp_, this->target_temperature_);
-    return;
-  }
+  // If we don't yet have valid temperatures, leave the source alone entirely (see decide()).
+  bool was_heating = this->heating_active_;
+  ControlState state = decide(
+      ControlInputs{
+          .off = this->mode_ == water_heater::WATER_HEATER_MODE_OFF,
+          .target = this->target_temperature_,
+          .source_target = this->source_->get_target_temperature(),
+          .monitored = this->monitored_temp_,
+          .dead_band = this->dead_band_,
+          .over_run = this->over_run_,
+      },
+      this->heating_active_);
 
-  water_heater::WaterHeaterMode desired_child_mode;
-  if (this->mode_ == water_heater::WATER_HEATER_MODE_OFF) {
-    // High-temp entity is OFF — reset bang-bang state and ensure source is off.
-    this->heating_active_ = false;
-    desired_child_mode = water_heater::WATER_HEATER_MODE_OFF;
-  } else if (floats_equal(this->target_temperature_, this->source_->get_target_temperature())) {
-    // Target temperatures match — the source can self-manage at its own setpoint,
-    // so bypass bang-bang and simply mirror our mode directly to the child.
-    ESP_LOGV(TAG, "Target temperatures match (%.2f), mirroring mode directly to child", this->target_temperature_);
-    this->heating_active_ = false;
-    desired_child_mode = this->mode_;
-  } else {
-    // Bang-bang control: turn on when monitored drops below (target - dead_band),
-    // turn off when it rises above (target + over_run).
-    if (this->heating_active_) {
-      if (this->monitored_temp_ >= this->target_temperature_ + this->over_run_) {
-        ESP_LOGD(TAG, "Heating cut: monitored=%.1f >= target=%.1f + over_run=%.1f", this->monitored_temp_,
-                 this->target_temperature_, this->over_run_);
-        this->heating_active_ = false;
-      }
-    } else {
-      if (this->monitored_temp_ <= this->target_temperature_ - this->dead_band_) {
+  switch (state) {
+    case ControlState::WAITING:
+      ESP_LOGV(TAG, "apply_control_: waiting for values (monitored=%.1f, target=%.1f) — source untouched",
+               this->monitored_temp_, this->target_temperature_);
+      return;
+    case ControlState::MIRROR:
+      ESP_LOGV(TAG, "Target temperatures match (%.2f), mirroring mode directly to child", this->target_temperature_);
+      break;
+    case ControlState::HEATING:
+      if (!was_heating) {
         ESP_LOGD(TAG, "Heating start: monitored=%.1f <= target=%.1f - dead_band=%.1f", this->monitored_temp_,
                  this->target_temperature_, this->dead_band_);
-        this->heating_active_ = true;
       }
-    }
-    desired_child_mode = this->heating_active_ ? this->mode_ : water_heater::WATER_HEATER_MODE_OFF;
+      break;
+    case ControlState::IDLE:
+      if (was_heating) {
+        ESP_LOGD(TAG, "Heating cut: monitored=%.1f >= target=%.1f + over_run=%.1f", this->monitored_temp_,
+                 this->target_temperature_, this->over_run_);
+      }
+      break;
+    case ControlState::OFF:
+      break;
   }
+  water_heater::WaterHeaterMode desired_child_mode =
+      source_follows_mode(state) ? this->mode_ : water_heater::WATER_HEATER_MODE_OFF;
 
   if (desired_child_mode != this->source_->get_mode()) {
     ESP_LOGD(TAG, "Setting child mode: %s", LOG_STR_ARG(water_heater::water_heater_mode_to_string(desired_child_mode)));
