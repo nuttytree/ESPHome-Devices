@@ -65,16 +65,24 @@ This repo has no PR template and uses no labels. Match recent merged PRs
 
 ## 3. Wait for CI
 
-`master` requires **all seven checks** to pass before a PR can merge:
+`master` requires **all nine checks** to pass before a PR can merge:
 
 ```
-pre-commit        esphome config
-compile pool      compile water-heater    compile hvac
-compile pool-lights                       compile master-bed
+pre-commit        esphome config          unit tests
+compile pool      compile pool-controller compile water-heater
+compile hvac      compile pool-lights     compile master-bed
 ```
 
 `enforce_admins` is on, so this applies to the repo owner too. Budget ~5 minutes:
-the five compiles run in parallel, esp32 builds take ~4 min, esp8266 ~2 min.
+the six compiles run in parallel, esp32 builds take ~4 min, esp8266 ~2 min.
+
+A job added to `.github/workflows/ci.yml` is not required until it is added to the
+branch protection rule, so a new job can fail without blocking a merge. Add it with:
+
+```bash
+gh api -X POST repos/:owner/:repo/branches/master/protection/required_status_checks/contexts \
+  --input - <<< '{"contexts":["<job name>"]}'
+```
 
 ```bash
 gh pr checks <number>
