@@ -37,3 +37,14 @@ target_include_directories(pool_control_tests PRIVATE ${COMPONENTS_DIR}/pool_con
 target_compile_options(pool_control_tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(pool_control_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(pool_control_tests DISCOVERY_MODE PRE_TEST)
+
+# high_temp_water_heater
+file(GLOB HIGH_TEMP_WATER_HEATER_TESTS CONFIGURE_DEPENDS components/high_temp_water_heater/*.cpp)
+add_executable(high_temp_water_heater_tests
+  ${COMPONENTS_DIR}/high_temp_water_heater/high_temp_core.cpp
+  ${HIGH_TEMP_WATER_HEATER_TESTS}
+)
+target_include_directories(high_temp_water_heater_tests PRIVATE ${COMPONENTS_DIR}/high_temp_water_heater)
+target_compile_options(high_temp_water_heater_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(high_temp_water_heater_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(high_temp_water_heater_tests DISCOVERY_MODE PRE_TEST)
