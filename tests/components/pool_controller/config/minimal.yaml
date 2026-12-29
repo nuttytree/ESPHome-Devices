@@ -1,0 +1,33 @@
+# The least pool_controller accepts: a primary pump on one relay, with its
+# schedule select, no schedules and no sensors. pool_controller needs a clock.
+esphome:
+  name: pool-controller-minimal
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ../../../../components
+    components: [pool_controller]
+
+logger:
+
+time:
+  - platform: host
+    id: clock_source
+
+output:
+  - platform: template
+    id: pump_relay
+    type: binary
+    write_action:
+      - logger.log: pump relay
+
+pool_controller:
+  primary_pump:
+    id: pool_pump
+    name: "Pump"
+    output: pump_relay
+    schedule_select:
+      name: "Pump Schedule"

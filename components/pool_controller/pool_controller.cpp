@@ -90,7 +90,7 @@ void PoolController::tick_pump_schedule_(PumpSwitch *pump, const ESPTime &now) {
   if (pump->is_builtin_last_schedule()) {
     if (pump == this->primary_pump_) {
       // "Always": run the full 1-hour window.
-      target_seconds = 60u * 60u;  // 3600 s
+      target_seconds = SLOT_SECONDS;  // 3600 s
     } else {
       // "When X is Running": mirror the primary pump's state.
       if (this->primary_pump_ != nullptr && this->primary_pump_->state) {
@@ -110,21 +110,11 @@ void PoolController::tick_pump_schedule_(PumpSwitch *pump, const ESPTime &now) {
         pump->turn_off();
       return;
     }
-    // Target on-time for this 1-hour window:
-    //   minutes_per_hour converted to seconds  =  minutes_per_hour * 60
-    const ScheduleRuntime *rt = pump->find_active_runtime_(slot_start, now.day_of_week);
-    if (rt != nullptr && rt->minutes_per_hour > 0)
-      target_seconds = static_cast<uint32_t>(rt->minutes_per_hour) * 60;
+    target_seconds = runtime_target_seconds(pump->find_active_runtime_(slot_start, now.day_of_week));
   }
 
-  const uint32_t current_runtime = pump->get_runtime_seconds();
-
-  // A full-window target (60 min/hr = 3600 s) means run continuously for the entire
-  // 1-hour slot.  Never turn the pump off because the runtime counter caught up to
-  // the target — the hourly reset will clear the counter without stopping the pump.
-  const bool full_window = (target_seconds == 60u * 60u);
-
-  if (!full_window && (target_seconds == 0 || current_runtime >= target_seconds)) {
+  // A full-window target (60 min/hr = 3600 s) runs the whole slot; see slot_target_met().
+  if (slot_target_met(target_seconds, pump->get_runtime_seconds())) {
     // Own schedule says stop — but keep the primary alive if an auxiliary still needs it.
     if (pump == this->primary_pump_ && this->any_auxiliary_needs_primary_(slot_start, now.day_of_week)) {
       if (!pump->state && pump->can_turn_on() && !pump->is_disabled())
@@ -184,14 +174,11 @@ bool PoolController::any_auxiliary_needs_primary_(uint16_t slot_start, uint8_t d
       continue;
     if (aux->is_disabled())
       continue;
-    const ScheduleRuntime *rt = aux->find_active_runtime_(slot_start, day_of_week);
-    if (rt == nullptr || rt->minutes_per_hour == 0)
+    const uint32_t target = runtime_target_seconds(aux->find_active_runtime_(slot_start, day_of_week));
+    if (target == 0)
       continue;
-    const uint32_t target = static_cast<uint32_t>(rt->minutes_per_hour) * 60;
     // A full-window auxiliary (60 min/hr) always needs the primary for the entire slot.
-    if (target == 60u * 60u)
-      return true;
-    if (aux->get_runtime_seconds() < target)
+    if (!slot_target_met(target, aux->get_runtime_seconds()))
       return true;
   }
   return false;

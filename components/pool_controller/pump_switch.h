@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pump_core.h"
+
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
@@ -16,45 +18,10 @@
 
 namespace esphome::pool_controller {
 
-/// A single time window within a schedule.
-struct ScheduleRuntime {
-  uint16_t start_minute;     ///< Minutes since midnight (0-1380)
-  uint16_t end_minute;       ///< Minutes since midnight (60-1440, 1440 = 24:00)
-  uint8_t minutes_per_hour;  ///< Minutes to run per hour within this window
-  uint8_t days_of_week;      ///< Bitmask: bit0=Sun, bit1=Mon, ..., bit6=Sat; 0x7F = every day
-};
-
 /// A named collection of runtime windows.
 struct Schedule {
   StringRef name;
   std::vector<ScheduleRuntime> runtimes;
-};
-
-/// Snapshot of a pump's operating state, persisted periodically and on every state change so
-/// that a restart can resume mid-slot instead of starting over. Everything here is wall-clock
-/// based: millis_64() restarts at zero on boot and says nothing about how long the device was
-/// down, which is exactly what the restore decision needs to know.
-struct PumpRunState {
-  uint32_t saved_utc{0};        ///< Unix time this snapshot was taken. 0 = never saved.
-  uint32_t slot_hour{0};        ///< Hours since the Unix epoch, naming the 1-hour slot runtime_seconds belongs to.
-  uint32_t runtime_seconds{0};  ///< Runtime accumulated within that slot, including the then-in-flight portion.
-  uint32_t off_since_utc{0};    ///< Unix time the pump last stopped; 0 if it was still running when saved.
-};
-
-/// Persisted baseline data for current-draw anomaly detection.
-/// Kept here (rather than in pump_anomaly.h) because it is a by-value member
-/// of PumpSwitch below, so PumpSwitch needs the complete type — and
-/// pump_anomaly.h includes this header, not the other way round.
-struct AnomalyBaseline {
-  float steady_state{0.0f};  ///< EMA baseline of steady-state run current (amps).
-  float drift_ema{0.0f};     ///< Slow EMA for long-term bearing-wear/prime-loss detection.
-  float startup_peak{0.0f};  ///< Average inrush peak measured during the startup window.
-  uint32_t sample_count{0};  ///< Steady-state samples used to build steady_state; also Welford n for var_*.
-  uint8_t startup_runs{0};   ///< Pump-start cycles contributing to startup_peak.
-  // Welford accumulators for steady-state variance, built up during the learning phase only
-  // (frozen once baseline_locked_). Expected stdev = sqrt(var_m2 / (sample_count - 1)).
-  float var_mean{0.0f};
-  float var_m2{0.0f};
 };
 
 class AuxiliaryPumpSwitch;

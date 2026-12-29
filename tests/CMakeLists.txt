@@ -37,3 +37,14 @@ target_include_directories(pool_control_tests PRIVATE ${COMPONENTS_DIR}/pool_con
 target_compile_options(pool_control_tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(pool_control_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(pool_control_tests DISCOVERY_MODE PRE_TEST)
+
+# pool_controller: the ESPHome-free decisions in pump_core.cpp
+file(GLOB POOL_CONTROLLER_TESTS CONFIGURE_DEPENDS components/pool_controller/*.cpp)
+add_executable(pool_controller_tests
+  ${COMPONENTS_DIR}/pool_controller/pump_core.cpp
+  ${POOL_CONTROLLER_TESTS}
+)
+target_include_directories(pool_controller_tests PRIVATE ${COMPONENTS_DIR}/pool_controller)
+target_compile_options(pool_controller_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(pool_controller_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(pool_controller_tests DISCOVERY_MODE PRE_TEST)

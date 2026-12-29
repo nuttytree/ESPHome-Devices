@@ -1,0 +1,121 @@
+# Every pool_controller option: a primary pump and a cleaner, both with current
+# and flow sensors, schedules, a disable sensor and a heater.
+esphome:
+  name: pool-controller-full
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ../../../../components
+    components: [pool_controller]
+
+logger:
+
+time:
+  - platform: host
+    id: clock_source
+
+output:
+  - platform: template
+    id: pump_relay
+    type: binary
+    write_action:
+      - logger.log: pump relay
+  - platform: template
+    id: cleaner_relay
+    type: binary
+    write_action:
+      - logger.log: cleaner relay
+  - platform: template
+    id: heater_relay
+    type: binary
+    write_action:
+      - logger.log: heater relay
+
+binary_sensor:
+  - platform: template
+    id: pump_flow
+  - platform: template
+    id: cleaner_flow
+  - platform: template
+    id: pumps_disabled
+
+sensor:
+  - platform: template
+    id: pump_current
+  - platform: template
+    id: cleaner_current
+  - platform: template
+    id: water_temperature
+    unit_of_measurement: "°F"
+
+pool_controller:
+  time_id: clock_source
+  sequence_delay: 5s
+  disable_pumps_sensor: pumps_disabled
+  state_save_interval: 2min
+  max_resume_age: 30min
+  primary_pump:
+    id: pool_pump
+    name: "Pump"
+    output: pump_relay
+    restore_mode: ALWAYS_OFF
+    current_sensor: pump_current
+    current_on_threshold: 1.5
+    current_timeout: 45s
+    anomaly_threshold_pct: 15
+    learning_samples: 500
+    flow_sensor: pump_flow
+    flow_timeout: 4s
+    anomaly_reason_text_sensor:
+      name: "Why"
+    on_anomaly:
+      - logger.log:
+          format: "anomaly %s"
+          args: ["x.c_str()"]
+    schedule_select:
+      id: pump_schedule
+      name: "Pump Schedule"
+    schedules:
+      - name: "Normal"
+        runtimes:
+          - start_time: "4:00"
+            end_time: "6:00"
+            minutes_per_hour: 60
+          - start_time: "6:00"
+            end_time: "18:00"
+            minutes_per_hour: 40
+            days_of_week: MON-FRI
+          - start_time: "6:00"
+            end_time: "22:00"
+            minutes_per_hour: 20
+            days_of_week: SAT,SUN
+      - name: "Night"
+        runtimes:
+          - start_time: "21:00"
+            end_time: "24:00"
+            minutes_per_hour: 30
+  auxiliary_pumps:
+    - id: cleaner
+      name: "Cleaner"
+      output: cleaner_relay
+      current_sensor: cleaner_current
+      flow_sensor: cleaner_flow
+      schedule_select:
+        id: cleaner_schedule
+        name: "Cleaner Schedule"
+      schedules:
+        - name: "Daily"
+          runtimes:
+            - start_time: "4:00"
+              end_time: "5:00"
+              minutes_per_hour: 60
+  pool_heater:
+    id: pool_heater
+    name: "Heater"
+    output: heater_relay
+    temperature_sensor: water_temperature
+    deadband: 1°F
+    overrun: 0.5°C

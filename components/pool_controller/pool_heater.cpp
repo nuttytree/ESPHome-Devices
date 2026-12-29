@@ -129,7 +129,7 @@ void PoolHeater::update_temperature_() {
   if (std::isnan(raw))
     return;
 
-  const float temp_c = this->sensor_is_fahrenheit_ ? (raw - 32.0f) * (5.0f / 9.0f) : raw;
+  const float temp_c = to_celsius(raw, this->sensor_is_fahrenheit_);
 
   bool changed = !floats_equal(temp_c, this->current_temperature_);
 
@@ -173,23 +173,19 @@ void PoolHeater::apply_control_() {
   const float temp = this->current_temperature_;
   const float target = this->target_temperature_;
 
-  if (this->heater_active_) {
-    // Running: turn off once temperature reaches target + overrun.
-    if (temp >= target + this->overrun_) {
-      ESP_LOGD(TAG, "Temp %.2f\xc2\xb0\x43 reached overrun threshold (%.2f\xc2\xb0\x43) — heater OFF", temp,
-               target + this->overrun_);
-      this->heater_output_->set_state(false);
-      this->heater_active_ = false;
-    }
+  const bool heat = heater_should_heat(this->heater_active_, temp, target, this->deadband_, this->overrun_);
+  if (heat == this->heater_active_)
+    return;
+
+  if (heat) {
+    ESP_LOGD(TAG, "Temp %.2f\xc2\xb0\x43 below deadband threshold (%.2f\xc2\xb0\x43) — heater ON", temp,
+             target - this->deadband_);
   } else {
-    // Idle: turn on once temperature drops to target - deadband.
-    if (temp <= target - this->deadband_) {
-      ESP_LOGD(TAG, "Temp %.2f\xc2\xb0\x43 below deadband threshold (%.2f\xc2\xb0\x43) — heater ON", temp,
-               target - this->deadband_);
-      this->heater_output_->set_state(true);
-      this->heater_active_ = true;
-    }
+    ESP_LOGD(TAG, "Temp %.2f\xc2\xb0\x43 reached overrun threshold (%.2f\xc2\xb0\x43) — heater OFF", temp,
+             target + this->overrun_);
   }
+  this->heater_output_->set_state(heat);
+  this->heater_active_ = heat;
 }
 
 }  // namespace esphome::pool_controller

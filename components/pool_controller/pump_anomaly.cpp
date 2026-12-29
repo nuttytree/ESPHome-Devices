@@ -42,18 +42,6 @@ void PumpSwitch::reset_anomaly_baseline() {
 static constexpr uint32_t ANOMALY_STARTUP_WINDOW_MS = 15000;
 // Minimum interval between successive anomaly alerts for the same pump.
 static constexpr uint32_t ANOMALY_COOLDOWN_MS = 5u * 60u * 1000u;  // 5 minutes
-// Minimum startup runs before inrush-peak comparison begins.
-static constexpr uint8_t ANOMALY_MIN_STARTUP_RUNS = 3;
-// Consecutive out-of-band samples required before an anomaly is asserted (debounce).
-static constexpr uint8_t ANOMALY_DEBOUNCE_SAMPLES = 3;
-// Fast EWMA alpha for the live spread estimate (responds within ~10 samples).
-static constexpr float EMA_SPREAD_ALPHA = 0.1f;
-// Live spread must exceed the learned baseline stdev by this factor to trip VARIANCE_SPIKE.
-static constexpr float ANOMALY_VARIANCE_MULTIPLIER = 4.0f;
-// Alpha for steady-state EMA during the learning phase.
-static constexpr float EMA_LEARN_ALPHA = 0.1f;
-// Alpha for the long-term drift EMA (very slow; 1 000-sample memory).
-static constexpr float EMA_DRIFT_ALPHA = 0.001f;
 
 void PumpSwitch::tick_anomaly_() {
   // A baseline reset arms capture but doesn't start it: wait for the next turn-on so the new
@@ -112,21 +100,7 @@ void PumpSwitch::tick_anomaly_() {
 
   if (!this->baseline_locked_) {
     // Learning phase: build EMA baseline toward lock.
-    if (this->sample_count_ == 0) {
-      this->anomaly_baseline_.steady_state = current;
-      this->anomaly_baseline_.drift_ema = current;
-      this->anomaly_baseline_.var_mean = current;
-      this->anomaly_baseline_.var_m2 = 0.0f;
-    } else {
-      this->anomaly_baseline_.steady_state =
-          EMA_LEARN_ALPHA * current + (1.0f - EMA_LEARN_ALPHA) * this->anomaly_baseline_.steady_state;
-      this->anomaly_baseline_.drift_ema =
-          EMA_LEARN_ALPHA * current + (1.0f - EMA_LEARN_ALPHA) * this->anomaly_baseline_.drift_ema;
-      // Welford variance over the learning window; n = sample_count_ + 1 (this sample).
-      const float delta = current - this->anomaly_baseline_.var_mean;
-      this->anomaly_baseline_.var_mean += delta / static_cast<float>(this->sample_count_ + 1);
-      this->anomaly_baseline_.var_m2 += delta * (current - this->anomaly_baseline_.var_mean);
-    }
+    learn_sample(this->anomaly_baseline_, this->sample_count_, current);
     this->anomaly_baseline_.sample_count = ++this->sample_count_;
     if (this->sample_count_ >= this->learning_samples_) {
       this->baseline_locked_ = true;
@@ -138,90 +112,27 @@ void PumpSwitch::tick_anomaly_() {
   }
 
   // Monitoring phase: check deviation and update the slow drift EMA.
-  this->anomaly_baseline_.drift_ema =
-      EMA_DRIFT_ALPHA * current + (1.0f - EMA_DRIFT_ALPHA) * this->anomaly_baseline_.drift_ema;
-
-  const float baseline = this->anomaly_baseline_.steady_state;
-  if (baseline <= 0.0f)
-    return;
-
-  // Trip band: |deviation| beyond this, sustained for ANOMALY_DEBOUNCE_SAMPLES consecutive
-  // samples, asserts the anomaly. Clear band is half that (hysteresis) so the flag doesn't
-  // re-arm right at the trip boundary — current must settle solidly back toward baseline.
-  const float band = baseline * (this->anomaly_threshold_pct_ / 100.0f);
-  const float clear_band = band * 0.5f;
-  const float deviation = current - baseline;
-  const bool out_of_band = std::fabs(deviation) > band;
-
-  // Long-term drift: slow EMA moving more than half the threshold band away from baseline in
-  // either direction — rising suggests bearing wear, falling suggests prime/flow loss.
-  const float drift_band = baseline * (this->anomaly_threshold_pct_ / 200.0f);
-  const bool drifting = std::fabs(this->anomaly_baseline_.drift_ema - baseline) > drift_band;
-
-  // Live spread vs. the learned baseline stdev (Welford, accumulated during learning).
-  // Widening spread is often the earliest sign of trouble, well before the mean moves.
-  const float abs_dev = std::fabs(deviation);
-  this->spread_ema_ = EMA_SPREAD_ALPHA * abs_dev + (1.0f - EMA_SPREAD_ALPHA) * this->spread_ema_;
-  const uint32_t var_n = this->anomaly_baseline_.sample_count;
-  const float baseline_stdev =
-      (var_n > 1) ? std::sqrt(this->anomaly_baseline_.var_m2 / static_cast<float>(var_n - 1)) : 0.0f;
-  const bool variance_spike = baseline_stdev > 0.0f && this->spread_ema_ > baseline_stdev * ANOMALY_VARIANCE_MULTIPLIER;
-
-  if (out_of_band) {
-    if (this->oob_streak_ < 0xFF)
-      this->oob_streak_++;
-    if (this->oob_streak_ >= ANOMALY_DEBOUNCE_SAMPLES && !this->anomaly_detected_) {
-      this->set_anomaly_detected_(true);
-      this->fire_anomaly_(deviation > 0.0f ? "CURRENT_HIGH" : "CURRENT_LOW");
-    }
-  } else {
-    this->oob_streak_ = 0;
-  }
-
-  if (drifting && !this->anomaly_detected_) {
+  const MonitorVerdict verdict = monitor_sample(this->anomaly_baseline_, this->spread_ema_, this->oob_streak_,
+                                                this->anomaly_detected_, this->anomaly_threshold_pct_, current);
+  if (verdict.reason != nullptr) {
     this->set_anomaly_detected_(true);
-    this->fire_anomaly_("BASELINE_DRIFT");
+    this->fire_anomaly_(verdict.reason);
   }
-
-  if (variance_spike && !this->anomaly_detected_) {
-    this->set_anomaly_detected_(true);
-    this->fire_anomaly_("VARIANCE_SPIKE");
-  }
-
-  // Explicit clear: only once current is back within the tighter hysteresis band AND
-  // long-term drift and live spread have also subsided. Keeps the binary sensor meaning
-  // "anomalous right now" rather than "was anomalous at some point since turn-on".
-  if (std::fabs(deviation) <= clear_band && !drifting && !variance_spike) {
+  if (verdict.clear)
     this->set_anomaly_detected_(false);
-  }
 }
 
 void PumpSwitch::process_startup_peak_() {
   if (this->startup_peak_current_ <= 0.0f)
     return;
 
-  auto &bl = this->anomaly_baseline_;
-  if (bl.startup_runs == 0 || bl.startup_peak == 0.0f) {
-    bl.startup_peak = this->startup_peak_current_;
-    bl.startup_runs = 1;
-  } else {
-    // Compare against the reference as it stood entering this run, before this run's own
-    // sample gets folded in below — otherwise a low peak would dilute the average it's
-    // being checked against.
-    if (bl.startup_runs >= ANOMALY_MIN_STARTUP_RUNS && this->startup_peak_current_ < bl.startup_peak * 0.5f &&
-        !this->anomaly_detected_) {
-      this->set_anomaly_detected_(true);
-      this->fire_anomaly_("NO_STARTUP_SPIKE");
-    }
-    if (bl.startup_runs < 10) {
-      // Average the first 10 runs to establish a stable inrush reference.
-      bl.startup_peak = (bl.startup_peak * bl.startup_runs + this->startup_peak_current_) / (bl.startup_runs + 1);
-      bl.startup_runs++;
-    }
+  if (fold_startup_peak(this->anomaly_baseline_, this->startup_peak_current_, this->anomaly_detected_)) {
+    this->set_anomaly_detected_(true);
+    this->fire_anomaly_("NO_STARTUP_SPIKE");
   }
 
   if (!this->baseline_locked_)
-    this->anomaly_pref_.save(&bl);
+    this->anomaly_pref_.save(&this->anomaly_baseline_);
 }
 
 void PumpSwitch::fire_anomaly_(const char *reason) {

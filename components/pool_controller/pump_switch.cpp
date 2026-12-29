@@ -9,11 +9,6 @@ namespace esphome::pool_controller {
 
 ESPHOME_LOG_TAG(TAG, "pool_controller.switch");
 
-// Minimum time the pump must stay off between duty cycles, protecting the motor from short-cycling.
-static constexpr uint32_t MIN_OFF_TIME_MS = 5u * 60u * 1000u;
-// Length of a runtime slot; runtime targets are expressed per 1-hour slot.
-static constexpr uint32_t SLOT_SECONDS = 60u * 60u;
-
 // A preference's storage key is the entity's object-id hash XORed with the `version` argument,
 // and the stored size is *not* part of the key. A pump owns two preferences, so both need a
 // distinct non-zero version or they share one key and silently overwrite each other — load()
@@ -77,24 +72,10 @@ void PumpSwitch::save_run_state_() {
   if (!now.is_valid())
     return;
 
-  PumpRunState state{};
-  state.saved_utc = static_cast<uint32_t>(now.timestamp);
-  state.slot_hour = state.saved_utc / SLOT_SECONDS;
   // get_runtime_seconds() folds in the portion of the current run not yet accumulated, so a
   // crash mid-run loses only the time since the last snapshot rather than the whole run.
-  state.runtime_seconds = this->get_runtime_seconds();
-
-  if (this->runtime_start_ms_ != 0) {
-    state.off_since_utc = 0;  // Running: restore reads this as "the only stop was the restart".
-  } else {
-    // Off, but with no recorded stop time — the pump has not run yet, or it stopped before the
-    // clock was valid. Stamp now rather than leaving 0, which restore would misread as "was
-    // running" and let the pump start with no minimum off-time at all. Under-estimating how
-    // long it has been off is the safe direction: it can only lengthen that wait, never skip it.
-    if (this->last_off_utc_ == 0)
-      this->last_off_utc_ = state.saved_utc;
-    state.off_since_utc = this->last_off_utc_;
-  }
+  PumpRunState state = make_run_state(static_cast<uint32_t>(now.timestamp), this->get_runtime_seconds(),
+                                      this->runtime_start_ms_ != 0, this->last_off_utc_);
 
   this->saved_run_state_ = state;
   this->run_state_pref_.save(&state);
@@ -107,48 +88,30 @@ void PumpSwitch::save_run_state_() {
 }
 
 void PumpSwitch::restore_run_state_(const ESPTime &now, uint32_t max_age_s) {
-  const PumpRunState &state = this->saved_run_state_;
-  if (state.saved_utc == 0) {
-    ESP_LOGD(TAG, "'%s' no saved state to resume from", LOG_STR_ARG(this->get_log_name()));
-    return;
+  const RestorePlan plan = plan_restore(this->saved_run_state_, static_cast<uint32_t>(now.timestamp), max_age_s);
+  switch (plan.outcome) {
+    case RestoreOutcome::NO_STATE:
+      ESP_LOGD(TAG, "'%s' no saved state to resume from", LOG_STR_ARG(this->get_log_name()));
+      return;
+    case RestoreOutcome::FUTURE:
+      ESP_LOGW(TAG, "'%s' saved state is timestamped in the future — ignoring", LOG_STR_ARG(this->get_log_name()));
+      return;
+    case RestoreOutcome::TOO_OLD:
+      ESP_LOGI(TAG, "'%s' saved state is %" PRIu32 "s old (limit %" PRIu32 "s) — starting cold",
+               LOG_STR_ARG(this->get_log_name()), plan.age_s, max_age_s);
+      return;
+    case RestoreOutcome::RESUMED:
+      break;
   }
 
-  const uint32_t now_utc = static_cast<uint32_t>(now.timestamp);
-  if (now_utc < state.saved_utc) {
-    ESP_LOGW(TAG, "'%s' saved state is timestamped in the future — ignoring", LOG_STR_ARG(this->get_log_name()));
-    return;
-  }
-
-  const uint32_t age_s = now_utc - state.saved_utc;
-  if (age_s > max_age_s) {
-    ESP_LOGI(TAG, "'%s' saved state is %" PRIu32 "s old (limit %" PRIu32 "s) — starting cold",
-             LOG_STR_ARG(this->get_log_name()), age_s, max_age_s);
-    return;
-  }
-
-  // Runtime only carries over within the same hour slot. A slot boundary crossed while the
-  // device was down is an hourly reset nobody was running to perform: without this the stale
-  // count would be compared against the new slot's target and suppress the run entirely.
-  const uint32_t slot_hour = now_utc / SLOT_SECONDS;
-  this->runtime_seconds_ = (slot_hour == state.slot_hour) ? state.runtime_seconds : 0;
-
-  // Minimum off-time. If the pump was running when the snapshot was taken, the stop was the
-  // restart itself rather than the end of a duty cycle — there is no short-cycling to protect
-  // against, so let the schedule bring it straight back up. Otherwise credit the off-time
-  // already served, which the wall clock covers across the outage.
-  uint32_t remaining_ms = 0;
-  if (state.off_since_utc != 0) {
-    this->last_off_utc_ = state.off_since_utc;
-    const uint32_t off_for_s = (now_utc > state.off_since_utc) ? now_utc - state.off_since_utc : 0;
-    if (off_for_s < MIN_OFF_TIME_MS / 1000)
-      remaining_ms = MIN_OFF_TIME_MS - off_for_s * 1000;
-  }
-  this->can_turn_on_at_ms_ = millis_64() + remaining_ms;
+  this->runtime_seconds_ = plan.runtime_seconds;
+  if (plan.last_off_utc != 0)
+    this->last_off_utc_ = plan.last_off_utc;
+  this->can_turn_on_at_ms_ = millis_64() + plan.remaining_off_ms;
 
   ESP_LOGI(TAG, "'%s' resumed from state %" PRIu32 "s old: runtime %" PRIu32 "s%s, may start in %" PRIu32 "s",
-           LOG_STR_ARG(this->get_log_name()), age_s, this->runtime_seconds_,
-           (slot_hour == state.slot_hour) ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(" (new slot, reset)"),
-           remaining_ms / 1000);
+           LOG_STR_ARG(this->get_log_name()), plan.age_s, this->runtime_seconds_,
+           plan.same_slot ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(" (new slot, reset)"), plan.remaining_off_ms / 1000);
 }
 
 void PumpSwitch::arm_new_run_() {
@@ -203,16 +166,7 @@ const ScheduleRuntime *PumpSwitch::find_active_runtime_(uint16_t slot_start_minu
     return nullptr;
 
   const Schedule &schedule = this->schedules_[this->active_schedule_idx_ - 1];
-  // day_of_week: 1=Sun..7=Sat; bitmask: bit0=Sun..bit6=Sat
-  uint8_t day_mask = static_cast<uint8_t>(1u << (day_of_week - 1));
-
-  for (const auto &rt : schedule.runtimes) {
-    if (slot_start_minute >= rt.start_minute && slot_start_minute < rt.end_minute) {
-      if (rt.days_of_week & day_mask)
-        return &rt;
-    }
-  }
-  return nullptr;
+  return find_runtime(schedule.runtimes.data(), schedule.runtimes.size(), slot_start_minute, day_of_week);
 }
 
 void PumpSwitch::loop() {
