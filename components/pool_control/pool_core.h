@@ -56,6 +56,11 @@ enum class Problem : uint8_t {
   UNEXPECTED_FLOW,
   UNEXPECTED_CURRENT,
   NO_TEMPERATURE,
+  // New values go at the end: a latched fault is saved as its number.
+  HIGH_RETURN_TEMPERATURE,
+  MAX_HEATING_TIME,
+  NOT_HEATING,
+  RELAY_MISMATCH,
 };
 
 /// The single reason a pump or heater is in the state it is in.
@@ -86,12 +91,17 @@ enum class Status : uint8_t {
   WARNING_UNEXPECTED_FLOW,
   WARNING_UNEXPECTED_CURRENT,
   WARNING_NO_TEMPERATURE,
+  WARNING_NOT_HEATING,
+  WARNING_RELAY_MISMATCH,
   FAULT_NO_FLOW_RETRY,
   FAULT_NO_CURRENT_RETRY,
   FAULT_SENSOR_LOST_RETRY,
   FAULT_NO_FLOW,
   FAULT_NO_CURRENT,
   FAULT_SENSOR_LOST,
+  FAULT_HIGH_RETURN_TEMPERATURE,
+  FAULT_MAX_HEATING_TIME,
+  FAULT_NOT_HEATING,
 };
 
 const char *status_to_string(Status status);
@@ -123,27 +133,41 @@ class DeviceCore {
   void set_upstream(PumpCore *upstream) { this->upstream_ = upstream; }
   void set_min_on_time(uint32_t ms) { this->min_on_ms_ = ms; }
   void set_min_off_time(uint32_t ms) { this->min_off_ms_ = ms; }
+  void set_feedback_timeout(uint32_t ms) { this->feedback_timeout_ms_ = ms; }
   /// True while any interlock of this device is active. Sampled by the caller before a tick.
   void set_interlock(bool active) { this->interlock_ = active; }
+  /// What a feedback input (a contactor auxiliary contact, a read-back) says the relay is doing.
+  /// Sampled by the caller before a tick; leave it UNKNOWN when there is no such input.
+  void set_feedback(Signal feedback) { this->feedback_ = feedback; }
 
   PumpCore *upstream() const { return this->upstream_; }
   /// The state the relay should be in.
   bool relay() const { return this->relay_; }
   Status status() const { return this->status_; }
+  /// True once the feedback input has disagreed with the relay for the feedback timeout.
+  bool relay_mismatch() const { return this->mismatch_; }
 
  protected:
   friend class PoolCore;
 
   void switch_relay_(bool on, uint64_t now);
+  /// Last step of a tick: compare the feedback input with the relay. The mismatch is shown as
+  /// the status only when the device has no other problem to show.
+  void check_feedback_(uint64_t now, bool other_problem);
   uint64_t relay_age_(uint64_t now) const { return now - this->relay_changed_ms_; }
 
   PumpCore *upstream_{nullptr};
   uint64_t relay_changed_ms_{0};
+  uint64_t mismatch_since_ms_{0};
   uint32_t min_on_ms_{0};
   uint32_t min_off_ms_{0};
+  uint32_t feedback_timeout_ms_{5000};
   Status status_{Status::STARTING_UP};
+  Signal feedback_{Signal::UNKNOWN};
   bool relay_{false};
   bool interlock_{false};
+  bool mismatch_tracking_{false};
+  bool mismatch_{false};
 };
 
 class PumpCore : public DeviceCore {
@@ -278,13 +302,30 @@ class HeaterCore : public DeviceCore {
   void set_heat_deadband(float delta) { this->deadband_ = delta; }
   void set_heat_overrun(float delta) { this->overrun_ = delta; }
   void set_start_pump(bool start_pump) { this->start_pump_ = start_pump; }
+  /// The checks below need a sensor in the water leaving the heater.
+  void set_has_return_sensor(bool has) { this->has_return_ = has; }
+  /// Above this return temperature the heater stops with a fault. NaN for no limit.
+  void set_max_return_temperature(float temperature) { this->max_return_ = temperature; }
+  /// How long the heater may fire before the return water must be warmer than the inlet.
+  void set_ignition_timeout(uint32_t ms) { this->ignition_timeout_ms_ = ms; }
+  void set_min_temperature_rise(float delta) { this->min_rise_ = delta; }
+  /// Stop with a fault when the heater fires without heating, and not only warn about it.
+  void set_not_heating_fault(bool fault) { this->not_heating_fault_ = fault; }
+  /// The longest the heater may fire without a break before it stops with a fault; 0 for no limit.
+  void set_max_heating_time(uint32_t ms) { this->max_heating_ms_ = ms; }
 
-  // Input, sampled by the caller before each tick. NaN when there is no usable reading.
+  // Inputs, sampled by the caller before each tick. NaN when there is no usable reading.
   void set_temperature(float temperature) { this->temperature_in_ = temperature; }
+  void set_return_temperature(float temperature) { this->return_in_ = temperature; }
 
   // Commands
-  void set_heat(bool heat) { this->heat_ = heat; }
+  /// Heat mode on or off. Switching it off also clears a fault, as a pump's Off mode does.
+  void set_heat(bool heat);
   void set_target_temperature(float target) { this->target_ = target; }
+  /// Clear a fault. The heater may fire again once its minimum off-time has passed.
+  void reset_fault() { this->fault_reason_ = Problem::NONE; }
+  /// Put back a fault that was saved before a restart.
+  void restore_fault(Problem reason) { this->fault_reason_ = reason; }
 
   // State
   bool heat() const { return this->heat_; }
@@ -292,8 +333,11 @@ class HeaterCore : public DeviceCore {
   /// The last temperature that was taken while it could be trusted; NaN until there is one.
   float current_temperature() const { return this->current_; }
   bool cooling_down() const { return this->cooldown_; }
-  Problem problem() const { return this->problem_; }
-  bool has_problem() const { return this->problem_ != Problem::NONE; }
+  /// A heater fault is always latched: it stays until it is reset.
+  bool has_fault() const { return this->fault_reason_ != Problem::NONE; }
+  /// The reason for the fault, or else for the current warning.
+  Problem problem() const;
+  bool has_problem() const { return this->problem() != Problem::NONE; }
 
  protected:
   friend class PoolCore;
@@ -301,17 +345,31 @@ class HeaterCore : public DeviceCore {
   bool pump_settled_(uint64_t now) const;
   void gather_(uint64_t now, bool service, bool booting);
   void decide_(uint64_t now);
+  /// The checks on a heater that is firing. Returns the fault that must stop it, if any.
+  Problem firing_fault_(uint64_t now) const;
+  Problem firing_warning_(uint64_t now) const;
+  /// True if the heater has fired for the ignition timeout and the water comes back no warmer.
+  bool not_heating_(uint64_t now) const;
 
   uint64_t cooldown_until_ms_{0};
   uint32_t settle_time_ms_{60000};
   uint32_t cooldown_time_ms_{600000};
+  uint32_t ignition_timeout_ms_{300000};
+  uint32_t max_heating_ms_{0};
   float deadband_{0.2778f};
   float overrun_{0.2778f};
   float target_{26.6667f};
+  float max_return_{NAN};
+  float min_rise_{1.1111f};
   float temperature_in_{NAN};
+  float return_in_{NAN};
   float current_{NAN};
   Problem problem_{Problem::NONE};
+  Problem firing_warning_now_{Problem::NONE};
+  Problem fault_reason_{Problem::NONE};
   Status hard_status_{Status::STARTING_UP};
+  bool has_return_{false};
+  bool not_heating_fault_{false};
   bool start_pump_{false};
   bool heat_{false};
   bool calling_{false};

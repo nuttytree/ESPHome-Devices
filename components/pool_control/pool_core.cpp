@@ -56,6 +56,10 @@ const char *status_to_string(Status status) {
       return "Warning: current while off";
     case Status::WARNING_NO_TEMPERATURE:
       return "Warning: no temperature";
+    case Status::WARNING_NOT_HEATING:
+      return "Warning: not heating";
+    case Status::WARNING_RELAY_MISMATCH:
+      return "Warning: relay state mismatch";
     case Status::FAULT_NO_FLOW_RETRY:
       return "Fault: no flow (will retry)";
     case Status::FAULT_NO_CURRENT_RETRY:
@@ -68,6 +72,12 @@ const char *status_to_string(Status status) {
       return "Fault: no current";
     case Status::FAULT_SENSOR_LOST:
       return "Fault: sensor lost";
+    case Status::FAULT_HIGH_RETURN_TEMPERATURE:
+      return "Fault: return temperature too high";
+    case Status::FAULT_MAX_HEATING_TIME:
+      return "Fault: heated for too long";
+    case Status::FAULT_NOT_HEATING:
+      return "Fault: not heating";
   }
   return "Unknown";
 }
@@ -88,6 +98,14 @@ const char *problem_to_string(Problem problem) {
       return "unexpected_current";
     case Problem::NO_TEMPERATURE:
       return "no_temperature";
+    case Problem::HIGH_RETURN_TEMPERATURE:
+      return "high_return_temperature";
+    case Problem::MAX_HEATING_TIME:
+      return "max_heating_time";
+    case Problem::NOT_HEATING:
+      return "not_heating";
+    case Problem::RELAY_MISMATCH:
+      return "relay_mismatch";
   }
   return "unknown";
 }
@@ -104,6 +122,10 @@ static Status warning_status(Problem problem) {
       return Status::WARNING_UNEXPECTED_CURRENT;
     case Problem::NO_TEMPERATURE:
       return Status::WARNING_NO_TEMPERATURE;
+    case Problem::NOT_HEATING:
+      return Status::WARNING_NOT_HEATING;
+    case Problem::RELAY_MISMATCH:
+      return Status::WARNING_RELAY_MISMATCH;
     default:
       return Status::WARNING_NO_FLOW;
   }
@@ -116,6 +138,12 @@ static Status fault_status(Problem reason, FaultState state) {
       return retry ? Status::FAULT_NO_CURRENT_RETRY : Status::FAULT_NO_CURRENT;
     case Problem::SENSOR_LOST:
       return retry ? Status::FAULT_SENSOR_LOST_RETRY : Status::FAULT_SENSOR_LOST;
+    case Problem::HIGH_RETURN_TEMPERATURE:
+      return Status::FAULT_HIGH_RETURN_TEMPERATURE;
+    case Problem::MAX_HEATING_TIME:
+      return Status::FAULT_MAX_HEATING_TIME;
+    case Problem::NOT_HEATING:
+      return Status::FAULT_NOT_HEATING;
     default:
       return retry ? Status::FAULT_NO_FLOW_RETRY : Status::FAULT_NO_FLOW;
   }
@@ -128,6 +156,22 @@ void DeviceCore::switch_relay_(bool on, uint64_t now) {
     return;
   this->relay_ = on;
   this->relay_changed_ms_ = now;
+}
+
+void DeviceCore::check_feedback_(uint64_t now, bool other_problem) {
+  const bool differs = this->feedback_ != Signal::UNKNOWN && (this->feedback_ == Signal::ON) != this->relay_;
+  if (!differs) {
+    this->mismatch_tracking_ = false;
+    this->mismatch_ = false;
+    return;
+  }
+  if (!this->mismatch_tracking_) {
+    this->mismatch_tracking_ = true;
+    this->mismatch_since_ms_ = now;
+  }
+  this->mismatch_ = now - this->mismatch_since_ms_ >= this->feedback_timeout_ms_;
+  if (this->mismatch_ && !other_problem)
+    this->status_ = Status::WARNING_RELAY_MISMATCH;
 }
 
 // ── PumpCore: configuration and commands ─────────────────────────────────────
@@ -210,7 +254,11 @@ RunningProof PumpCore::running_proof() const {
 }
 
 Problem PumpCore::problem() const {
-  return this->fault_state_ != FaultState::NONE ? this->fault_reason_ : this->warning_;
+  if (this->fault_state_ != FaultState::NONE)
+    return this->fault_reason_;
+  if (this->warning_ != Problem::NONE)
+    return this->warning_;
+  return this->mismatch_ ? Problem::RELAY_MISMATCH : Problem::NONE;
 }
 
 // ── PumpCore: the tick ───────────────────────────────────────────────────────
@@ -450,6 +498,47 @@ bool HeaterCore::pump_settled_(uint64_t now) const {
          this->upstream_->running_for(now) >= this->settle_time_ms_;
 }
 
+void HeaterCore::set_heat(bool heat) {
+  if (this->heat_ && !heat)
+    this->reset_fault();
+  this->heat_ = heat;
+}
+
+Problem HeaterCore::problem() const {
+  if (this->fault_reason_ != Problem::NONE)
+    return this->fault_reason_;
+  if (this->problem_ != Problem::NONE)
+    return this->problem_;
+  if (this->firing_warning_now_ != Problem::NONE)
+    return this->firing_warning_now_;
+  return this->mismatch_ ? Problem::RELAY_MISMATCH : Problem::NONE;
+}
+
+bool HeaterCore::not_heating_(uint64_t now) const {
+  // Out of gas, the heater's own lockout, a pressure switch that is open, ...
+  return this->has_return_ && this->relay_age_(now) >= this->ignition_timeout_ms_ && !std::isnan(this->return_in_) &&
+         !std::isnan(this->temperature_in_) && this->return_in_ - this->temperature_in_ < this->min_rise_;
+}
+
+Problem HeaterCore::firing_fault_(uint64_t now) const {
+  if (this->has_return_ && !std::isnan(this->max_return_) && this->return_in_ > this->max_return_)
+    return Problem::HIGH_RETURN_TEMPERATURE;
+  if (this->max_heating_ms_ > 0 && this->relay_age_(now) >= this->max_heating_ms_)
+    return Problem::MAX_HEATING_TIME;
+  if (this->not_heating_fault_ && this->not_heating_(now))
+    return Problem::NOT_HEATING;
+  return Problem::NONE;
+}
+
+Problem HeaterCore::firing_warning_(uint64_t now) const {
+  if (!this->has_return_)
+    return Problem::NONE;
+  // Without the reading the return temperature limit protects nothing
+  if (std::isnan(this->return_in_))
+    return Problem::SENSOR_LOST;
+  return this->not_heating_(now) ? Problem::NOT_HEATING : Problem::NONE;
+}
+
 /// First pass: run the thermostat and pass demand and cooldown hold on to the pump.
 void HeaterCore::gather_(uint64_t now, bool service, bool booting) {
   if (this->cooldown_ && now >= this->cooldown_until_ms_)
@@ -482,6 +571,8 @@ void HeaterCore::gather_(uint64_t now, bool service, bool booting) {
     this->hard_status_ = Status::SERVICE_MODE;
   } else if (this->interlock_) {
     this->hard_status_ = Status::INTERLOCK;
+  } else if (this->fault_reason_ != Problem::NONE) {
+    this->hard_status_ = fault_status(this->fault_reason_, FaultState::LATCHED);
   } else {
     this->hard_ = false;
   }
@@ -503,6 +594,15 @@ void HeaterCore::decide_(uint64_t now) {
   const bool no_temperature = this->problem_ == Problem::NO_TEMPERATURE;
   // A heater that calls for the pump itself is not waiting for it when it wants no heat.
   const bool idle_without_pump = this->start_pump_ && !this->calling_ && !this->relay_;
+  // A heater that was firing until now is checked before anything else: a fault stops it here.
+  if (this->relay_ && !this->hard_) {
+    const Problem fault = this->firing_fault_(now);
+    if (fault != Problem::NONE) {
+      this->fault_reason_ = fault;
+      this->hard_ = true;
+      this->hard_status_ = fault_status(fault, FaultState::LATCHED);
+    }
+  }
   bool target = false;
   Status status;
   if (this->hard_) {
@@ -541,6 +641,9 @@ void HeaterCore::decide_(uint64_t now) {
   if (this->cooldown_ && !this->hard_ &&
       (status == Status::OFF || status == Status::IDLE || status == Status::WAITING_FOR_PUMP))
     status = Status::COOLDOWN;
+  this->firing_warning_now_ = this->relay_ ? this->firing_warning_(now) : Problem::NONE;
+  if (this->firing_warning_now_ != Problem::NONE)
+    status = warning_status(this->firing_warning_now_);
   this->status_ = status;
 }
 
@@ -590,16 +693,22 @@ void PoolCore::tick(uint64_t now, const ClockTime &clock) {
     pump->account_(elapsed, clock);
     pump->decide_(now);
     pump->prove_(now);
+    pump->check_feedback_(now, pump->fault_state_ != FaultState::NONE || pump->warning_ != Problem::NONE);
   }
-  for (uint8_t i = 0; i < this->heater_count_; i++)
-    this->heaters_[i]->decide_(now);
+  for (uint8_t i = 0; i < this->heater_count_; i++) {
+    HeaterCore *heater = this->heaters_[i];
+    heater->decide_(now);
+    heater->check_feedback_(now, heater->fault_reason_ != Problem::NONE || heater->problem_ != Problem::NONE ||
+                                     heater->firing_warning_now_ != Problem::NONE);
+  }
 }
 
 void PoolCore::stop_all(uint64_t now) {
   for (uint8_t i = 0; i < this->heater_count_; i++) {
     HeaterCore *heater = this->heaters_[i];
-    heater->heat_ = false;
+    heater->set_heat(false);
     heater->calling_ = false;
+    heater->firing_warning_now_ = Problem::NONE;
     heater->cooldown_ = false;
     heater->switch_relay_(false, now);
     heater->status_ = Status::OFF;

@@ -15,6 +15,8 @@ The design, with the reasoning behind each behavior, is in [docs/pool/pool_contr
 - **Running proof.** A pump is "running" when its flow switch says so; without a flow switch, when its current sensor reads above the threshold; without either, when its relay is on.
 - **Faults.** A pump that is on but not proven running raises a warning or, with `not_running_action: fault`, is stopped. With both a flow switch and a current sensor, current without flow is always a fault: the pump is running dry. A fault is retried after `retry_delay`, up to `max_retries` times, then latches until it is reset. A latched fault survives a restart.
 - **Heaters.** A heater only fires while its pump is proven running and has run for `settle_time`, so the temperature it acts on is the pool's and not that of water standing in the pipe. After it stops, the pump is held on for `cooldown_time`. By default a heater waits for the pump; with `start_pump: true` it starts the pump itself.
+- **Heater faults.** With a sensor in the water leaving the heater (`return_temperature_sensor`), the heater stops with a fault when that water is hotter than `max_return_temperature`, and when it has fired for `ignition_timeout` and the water comes back no warmer (out of gas, the heater's own lockout) a warning is raised or, with `not_heating_action: fault`, the heater is stopped. `max_heating_time` stops a heater that has fired without a break for too long. A heater fault is not retried: it latches until it is reset or the heater is switched off, and it survives a restart. The pump still runs the cooldown.
+- **Relay feedback.** A pump or heater can be given a `feedback_sensor`: an auxiliary contact on its contactor, or any input that shows what the relay is really doing. When it disagrees with the relay for `feedback_timeout`, a warning is raised: the relay did not close, or it did not open. ESPHome outputs do not report a failed write, so this is how a failed relay is detected.
 - **Safety.** Every relay is off at boot and stays off for `boot_delay`. Interlocks stop equipment while a binary sensor is on (or has no state). Service mode stops everything and blocks every start, and survives a restart. Relays are written again every 10 seconds, so an output that missed a write recovers.
 
 ## Example YAML Configuration
@@ -125,7 +127,7 @@ A complete device config is in [pool-controller.yaml](../../devices/pool-control
 - **interlocks** (Optional, list of binary sensor IDs): While any is on, or has no state yet, everything is stopped.
 - **pumps** (Required, list): The pumps, see below.
 - **heaters** (Optional, list): The heaters, see below.
-- **on_fault** (Optional, automation): Runs when a pump is stopped by a fault. `device` and `reason` are available as strings.
+- **on_fault** (Optional, automation): Runs when a pump or heater is stopped by a fault. `device` and `reason` are available as strings.
 - **on_warning** (Optional, automation): Runs when a warning is raised, with the same variables.
 
 ### Pump
@@ -147,6 +149,9 @@ A complete device config is in [pool-controller.yaml](../../devices/pool-control
 - **unexpected_flow_timeout** (Optional, time, default `30s`): How long flow or current may continue after the relay opens before a warning is raised.
 - **min_on_time** (Optional, time, default `0s`) and **min_off_time** (Optional, time, default `60s`): Limits on how fast the relay may cycle. A fault, an interlock or service mode stops the pump at once regardless.
 - **interlocks** (Optional, list of binary sensor IDs): As on the hub, for this pump only.
+- **feedback_sensor** (Optional, ID): A binary sensor that is on while the pump's relay or contactor is closed.
+- **feedback_timeout** (Optional, time, default `5s`): How long the feedback sensor may disagree with the relay before a warning is raised.
+- **on_state** (Optional, automation): Runs when the pump's status changes. `status` is the new status text, as the status text sensor shows it.
 - **schedule_offset** (Optional, time, default `0min`): Shifts the pump's run time within each hour by up to 59 minutes, so two pumps do not start at the same moment.
 - **schedules** (Optional, list): The schedules to select from. Each has:
   - **name** (Required, string): The option shown in the schedule select.
@@ -169,6 +174,13 @@ A complete device config is in [pool-controller.yaml](../../devices/pool-control
 - **heat_deadband** (Optional, temperature difference, default `0.5°F`): How far below the target the water must fall before heating starts.
 - **heat_overrun** (Optional, temperature difference, default `0.5°F`): How far above the target heating continues.
 - **interlocks** (Optional, list of binary sensor IDs): As on the hub, for this heater only.
+- **return_temperature_sensor** (Optional, ID): The temperature of the water leaving the heater. The four options that follow need it. It uses `temperature_timeout` too; while the heater fires without a reading, a warning is raised.
+- **max_return_temperature** (Optional, temperature, default `104°F`): Above this the heater stops with a fault.
+- **ignition_timeout** (Optional, time, default `5min`): How long the heater may fire before the return water must be warmer than the inlet.
+- **min_temperature_rise** (Optional, temperature difference, default `2°F`): How much warmer.
+- **not_heating_action** (Optional, default `warn`): `warn` or `fault`: what to do when the return water is not that much warmer. With `warn` the heater keeps trying; with `fault` it stops until it is reset.
+- **max_heating_time** (Optional, time, at least `1min`, default none): The longest the heater may fire without a break before it stops with a fault. It needs no return sensor.
+- **feedback_sensor**, **feedback_timeout** and **on_state** (Optional): As for a pump.
 
 ### Entities
 Every entity takes the usual entity options, including `device_id`.
@@ -182,7 +194,7 @@ Every entity takes the usual entity options, including `device_id`.
 | `binary_sensor` | `pump_id` | `running` | The pump is proven running. |
 | `binary_sensor` | `pump_id` or `heater_id` | `problem` | A warning or fault is active. |
 | `text_sensor` | `pump_id` or `heater_id` | `status` | The one reason the equipment is in its current state. |
-| `button` | `pump_id` | `reset_fault` | Clears a fault. |
+| `button` | `pump_id` or `heater_id` | `reset_fault` | Clears a fault. |
 | `button` | | `stop_all` | Opens every relay now and sets every pump and heater to off. |
 | `sensor` | `pump_id` | `runtime_today` | Hours the pump has run since midnight. |
 | `sensor` | `pump_id` | `circulating` | A list of sensors, see below. |
@@ -199,6 +211,7 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
     id: cleaner_pump
     duration: 2h        # run now, whatever the schedule says
 - pool_control.pump.reset_fault: main_pump
+- pool_control.heater.reset_fault: heater
 - pool_control.stop_all:
 
 - if:
@@ -207,7 +220,12 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
 - if:
     condition:
       pool_control.pump.has_fault: main_pump
+- if:
+    condition:
+      pool_control.heater.has_fault: heater
 ```
+
+The reasons passed to `on_fault` and `on_warning` are `no_flow`, `no_current`, `sensor_lost`, `unexpected_flow`, `unexpected_current`, `no_temperature`, `high_return_temperature`, `max_heating_time`, `not_heating` and `relay_mismatch`.
 
 ## Tests
 The control logic is in `pool_core.cpp`, which includes no ESPHome header, so it is tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.

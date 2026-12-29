@@ -63,11 +63,15 @@ SENSORS = """
 binary_sensor:
   - platform: template
     id: flow_a
+  - platform: template
+    id: contactor_a
 sensor:
   - platform: template
     id: current_a
   - platform: template
     id: temperature
+  - platform: template
+    id: return_temperature
 """
 
 PUMP_A = """
@@ -193,6 +197,9 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "cleaner_pump->set_schedule_offset(15)" in main
     assert "cleaner_pump->set_interlocks({cover_closed})" in main
     assert "cleaner_pump->add_window(0, 540, 660, 60, 127)" in main
+    assert "cleaner_pump->set_feedback_sensor(cleaner_contactor)" in main
+    assert "cleaner_pump->set_feedback_timeout(8000)" in main
+    assert "cleaner_pump->add_on_state_callback(" in main
 
     # Main pump
     assert "main_pump->set_current_sensor(main_current)" in main
@@ -210,6 +217,9 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "main_pump->add_window(0, 480, 1200, 30, 62)" in main
     assert "main_pump->add_window(0, 390, 1440, 60, 65)" in main
     assert "main_pump->add_window(1, 720, 780, 15, 127)" in main
+    assert "main_pump->set_feedback_sensor(main_contactor)" in main
+    assert "main_pump->set_feedback_timeout(5000)" in main
+    assert "main_pump->add_on_state_callback(" not in main
 
     # Heater
     assert "pool_heater->set_upstream(main_pump)" in main
@@ -224,6 +234,22 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     deadband = re.search(r"pool_heater->set_heat_deadband\(([0-9.]+)f\)", main)
     assert deadband is not None
     assert float(deadband[1]) == pytest.approx(1 / 1.8)
+    assert "pool_heater->set_interlocks({cover_closed})" in main
+    assert "pool_heater->set_return_temperature_sensor(return_temperature)" in main
+    max_return = re.search(
+        r"pool_heater->set_max_return_temperature\(([0-9.]+)f\)", main
+    )
+    assert max_return is not None
+    assert float(max_return[1]) == pytest.approx((100 - 32) / 1.8)
+    assert "pool_heater->set_ignition_timeout(240000)" in main
+    rise = re.search(r"pool_heater->set_min_temperature_rise\(([0-9.]+)f\)", main)
+    assert rise is not None
+    assert float(rise[1]) == pytest.approx(3 / 1.8)
+    assert "pool_heater->set_not_heating_fault(true)" in main
+    assert "pool_heater->set_max_heating_time(43200000)" in main
+    assert "pool_heater->set_feedback_sensor(heater_contactor)" in main
+    assert "pool_heater->set_feedback_timeout(3000)" in main
+    assert "pool_heater->add_on_state_callback(" in main
 
     # Entities
     for setter in (
@@ -248,6 +274,8 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "main_pump->command_schedule(index)" in main
     assert "main_pump->command_reset_fault()" in main
     assert "cleaner_pump->command_reset_fault()" in main
+    # Twice: the heater's reset button and the reset action in on_boot
+    assert main.count("pool_heater->command_reset_fault()") == 2
     assert "command_stop_all()" in main
     assert '"Off", "Auto", "On"' in main
     assert '"Summer", "Winter"' in main
@@ -271,6 +299,7 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "cleaner_pump->command_run_for(7200000)" in main
     assert "main_pump->running()" in main
     assert "cleaner_pump->has_fault()" in main
+    assert "pool_heater->has_fault()" in main
     assert "add_on_fault_callback(" in main
     assert "add_on_warning_callback(" in main
 
@@ -390,9 +419,102 @@ def test_heater_defaults(generate_body: Callable[[str], str]) -> None:
         value = re.search(rf"heater->{setter}\(([0-9.]+)f\)", main)
         assert value is not None
         assert float(value[1]) == pytest.approx(0.5 / 1.8)
+    # Without the sensors they need, none of the optional checks are set up
+    for setter in (
+        "set_return_temperature_sensor",
+        "set_max_return_temperature",
+        "set_ignition_timeout",
+        "set_min_temperature_rise",
+        "set_not_heating_fault",
+        "set_max_heating_time",
+        "set_feedback_sensor",
+        "set_feedback_timeout",
+        "add_on_state_callback",
+    ):
+        assert setter not in main, setter
     target = re.search(r"set_default_target_temperature\(([0-9.]+)f\)", main)
     assert target is not None
     assert float(target[1]) == pytest.approx((80 - 32) / 1.8)
+
+
+def test_return_sensor_defaults(generate_body: Callable[[str], str]) -> None:
+    """A return sensor alone switches on the limit and the not-heating check."""
+    main = generate_body(
+        PUMP_A
+        + HEATER
+        + "      return_temperature_sensor: return_temperature\n"
+        + SENSORS
+    )
+
+    assert "heater->set_return_temperature_sensor(return_temperature)" in main
+    # 104 °F
+    assert "heater->set_max_return_temperature(40.0f)" in main
+    assert "heater->set_ignition_timeout(300000)" in main
+    rise = re.search(r"heater->set_min_temperature_rise\(([0-9.]+)f\)", main)
+    assert rise is not None
+    assert float(rise[1]) == pytest.approx(2 / 1.8)
+    # Not heating is a warning unless it is made a fault
+    assert "heater->set_not_heating_fault(false)" in main
+    # The limit on continuous heating stays off until it is asked for
+    assert "set_max_heating_time" not in main
+
+
+def test_max_heating_time_needs_no_return_sensor(
+    generate_body: Callable[[str], str],
+) -> None:
+    main = generate_body(PUMP_A + HEATER + "      max_heating_time: 8h\n" + SENSORS)
+
+    assert "heater->set_max_heating_time(28800000)" in main
+    assert "set_return_temperature_sensor" not in main
+
+
+def test_feedback_sensor_defaults(generate_body: Callable[[str], str]) -> None:
+    main = generate_body(
+        PUMP_A
+        + "      feedback_sensor: contactor_a\n"
+        + HEATER
+        + "      feedback_sensor: flow_a\n"
+        + SENSORS
+    )
+
+    assert "pump_a->set_feedback_sensor(contactor_a)" in main
+    assert "pump_a->set_feedback_timeout(5000)" in main
+    assert "heater->set_feedback_sensor(flow_a)" in main
+    assert "heater->set_feedback_timeout(5000)" in main
+
+
+def test_on_state_passes_the_status_text(generate_body: Callable[[str], str]) -> None:
+    pump_on_state = (
+        "      on_state:\n"
+        "        - logger.log:\n"
+        '            format: "pump is now %s"\n'
+        "            args: [status]\n"
+    )
+    heater_on_state = (
+        "      on_state:\n"
+        "        - logger.log: heater changed\n"
+        "        - logger.log: heater changed again\n"
+    )
+    main = generate_body(PUMP_A + pump_on_state + HEATER + heater_on_state + SENSORS)
+
+    assert main.count("pump_a->add_on_state_callback(") == 1
+    # The status text reaches the automation as the variable `status`
+    assert '"pump is now %s", status' in main
+    # A list of actions is one automation
+    assert main.count("heater->add_on_state_callback(") == 1
+
+
+def test_preference_key_of_a_heater_is_its_own(
+    generate_body: Callable[[str], str],
+) -> None:
+    """A heater's saved fault must not land on a pump's saved state."""
+    main = generate_body(PUMP_A + HEATER + SENSORS)
+
+    pump_key = re.search(r"pump_a->set_preference_key\((\d+)", main)
+    heater_key = re.search(r"heater->set_preference_key\((\d+)", main)
+    assert pump_key is not None
+    assert heater_key is not None
+    assert pump_key[1] != heater_key[1]
 
 
 def test_preference_keys_differ_per_pump(generate_body: Callable[[str], str]) -> None:
@@ -793,6 +915,69 @@ def _schedule_with(windows: str) -> str:
             "value must be at least 0",
             id="negative deadband",
         ),
+        pytest.param(
+            PUMP_A + "      feedback_timeout: 10s\n" + SENSORS,
+            "feedback_timeout needs feedback_sensor to be set",
+            id="pump feedback timeout without a feedback sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      feedback_timeout: 10s\n" + SENSORS,
+            "feedback_timeout needs feedback_sensor to be set",
+            id="heater feedback timeout without a feedback sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      max_return_temperature: 104°F\n" + SENSORS,
+            "max_return_temperature needs return_temperature_sensor to be set",
+            id="return limit without a return sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      ignition_timeout: 3min\n" + SENSORS,
+            "ignition_timeout needs return_temperature_sensor to be set",
+            id="ignition timeout without a return sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      min_temperature_rise: 2°F\n" + SENSORS,
+            "min_temperature_rise needs return_temperature_sensor to be set",
+            id="minimum rise without a return sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      not_heating_action: fault\n" + SENSORS,
+            "not_heating_action needs return_temperature_sensor to be set",
+            id="not heating action without a return sensor",
+        ),
+        pytest.param(
+            PUMP_A
+            + HEATER
+            + "      return_temperature_sensor: return_temperature\n"
+            + "      not_heating_action: ignore\n"
+            + SENSORS,
+            "Unknown value 'ignore'",
+            id="unknown not heating action",
+        ),
+        pytest.param(
+            PUMP_A
+            + HEATER
+            + "      return_temperature_sensor: return_temperature\n"
+            + "      min_temperature_rise: -1°F\n"
+            + SENSORS,
+            "value must be at least 0",
+            id="negative minimum rise",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      max_heating_time: 30s\n" + SENSORS,
+            "value must be at least",
+            id="maximum heating time under a minute",
+        ),
+        pytest.param(
+            PUMP_A + "      feedback_sensor: current_a\n" + SENSORS,
+            "current_a",
+            id="feedback sensor that is not a binary sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      return_temperature_sensor: flow_a\n" + SENSORS,
+            "flow_a",
+            id="return sensor that is not a sensor",
+        ),
     ],
 )
 def test_hub_config_is_rejected(
@@ -933,8 +1118,31 @@ def _with_platform(platform: str) -> str:
                 reset_fault:
                   name: Reset
             """,
-            "pump_id is required for the fault reset button",
-            id="reset button without a pump",
+            "pump_id or heater_id is required for the fault reset button",
+            id="reset button without a pump or heater",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: pool_control
+                pump_id: pump_a
+                heater_id: heater
+                reset_fault:
+                  name: Reset
+            """,
+            "heater_id",
+            id="reset button for a pump and a heater at once",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: template
+                name: Test
+                on_press:
+                  - pool_control.heater.reset_fault: pump_a
+            """,
+            "pump_a",
+            id="heater reset_fault on a pump",
         ),
         pytest.param(
             """
@@ -953,7 +1161,7 @@ def _with_platform(platform: str) -> str:
                 circulating:
                   - name: Circulating
             """,
-            "required key not provided @ data['sensor'][2]['circulating'][0]['source_id']",
+            "required key not provided @ data['sensor'][3]['circulating'][0]['source_id']",
             id="circulating sensor without a source",
         ),
         pytest.param(
