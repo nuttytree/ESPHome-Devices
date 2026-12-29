@@ -1,5 +1,7 @@
 #pragma once
 
+#include "bed_core.h"
+
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 
@@ -56,8 +58,8 @@ class BedSensor final : public PollingComponent {
   const char *someone_name_{nullptr};
 
   const char *combined_name_{nullptr};
-  float side_one_value_{1024.0f};
-  float side_two_value_{1024.0f};
+  float side_one_value_{EMPTY_VALUE};
+  float side_two_value_{EMPTY_VALUE};
   bool last_updated_side_one_{false};
 };
 
