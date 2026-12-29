@@ -1,0 +1,218 @@
+# Pool Control
+## Overview
+Pool Control runs a pool's pumps and heaters: schedules, manual control, the order things must start and stop in, and the checks that stop equipment when something is wrong. It replaces the older [Pool Controller](../pool_controller/README.md) component.
+
+It works with as little as one pump on one relay, and uses whatever else is there: flow switches, current sensors, a clock, more pumps, a heater. Every decision is made on the device, so the pool keeps running without Home Assistant or WiFi.
+
+The design, with the reasoning behind each behavior, is in [docs/pool/pool_control-design.md](../../docs/pool/pool_control-design.md).
+
+> **Status:** the control logic is covered by unit tests, and the configuration and generated code by config tests, but the component has not yet run on hardware.
+
+## How it behaves
+- **Modes.** Each pump is `Off`, `Auto` or `On`. In `Auto` it follows its selected schedule. The pump switch overrides the schedule only until the schedule next changes state, so a pump switched on by hand does not stay on for days.
+- **Schedules.** A schedule is a list of time windows. Inside a window the pump runs for the first `minutes_per_hour` minutes of every clock hour, so a restart never repeats or skips run time and nothing is written to flash to keep track.
+- **Dependencies.** A pump or heater can require another pump. The upstream pump is started first and held on until the downstream equipment has stopped: `lead_time` and `run_on_time` for a pump, `settle_time` and `cooldown_time` for a heater.
+- **Running proof.** A pump is "running" when its flow switch says so; without a flow switch, when its current sensor reads above the threshold; without either, when its relay is on.
+- **Faults.** A pump that is on but not proven running raises a warning or, with `not_running_action: fault`, is stopped. With both a flow switch and a current sensor, current without flow is always a fault: the pump is running dry. A fault is retried after `retry_delay`, up to `max_retries` times, then latches until it is reset. A latched fault survives a restart.
+- **Heaters.** A heater only fires while its pump is proven running and has run for `settle_time`, so the temperature it acts on is the pool's and not that of water standing in the pipe. After it stops, the pump is held on for `cooldown_time`. By default a heater waits for the pump; with `start_pump: true` it starts the pump itself.
+- **Safety.** Every relay is off at boot and stays off for `boot_delay`. Interlocks stop equipment while a binary sensor is on (or has no state). Service mode stops everything and blocks every start, and survives a restart. Relays are written again every 10 seconds, so an output that missed a write recovers.
+
+## Example YAML Configuration
+One pump on a timer:
+```yaml
+pool_control:
+  time_id: my_time
+  pumps:
+    - id: pump
+      output: pump_relay
+      schedules:
+        - name: Normal
+          windows:
+            - start: "08:00"
+              end: "20:00"
+
+switch:
+  - platform: pool_control
+    pump_id: pump
+    pump:
+      name: Pool Pump
+```
+
+Two pumps and a heater, with sensors:
+```yaml
+pool_control:
+  time_id: my_time
+  on_fault:
+    - logger.log:
+        format: "%s stopped by a fault: %s"
+        args: [device, reason]
+  pumps:
+    - id: main_pump
+      output: main_pump_relay
+      flow_sensor: main_pump_flow
+      current_sensor: main_pump_current
+      schedules:
+        - name: Normal
+          windows:
+            - start: "04:00"
+              end: "06:00"
+            - start: "06:00"
+              end: "18:00"
+              minutes_per_hour: 40
+              days_of_week: MON-FRI
+    - id: cleaner_pump
+      output: cleaner_pump_relay
+      requires:
+        pump: main_pump
+        lead_time: 5s
+        run_on_time: 5s
+      flow_sensor: cleaner_pump_flow
+  heaters:
+    - id: heater
+      output: heater_relay
+      requires: main_pump
+      temperature_sensor: water_temperature
+
+select:
+  - platform: pool_control
+    pump_id: main_pump
+    mode:
+      name: Mode
+    schedule:
+      name: Schedule
+
+binary_sensor:
+  - platform: pool_control
+    pump_id: main_pump
+    running:
+      name: Running
+    problem:
+      name: Problem
+
+text_sensor:
+  - platform: pool_control
+    pump_id: main_pump
+    status:
+      name: Status
+
+button:
+  - platform: pool_control
+    pump_id: main_pump
+    reset_fault:
+      name: Reset Fault
+
+sensor:
+  - platform: pool_control
+    pump_id: main_pump
+    runtime_today:
+      name: Runtime Today
+    circulating:
+      - name: pH
+        source_id: ph_raw
+
+climate:
+  - platform: pool_control
+    heater_id: heater
+    name: Heater
+```
+
+A complete device config is in [pool-controller.yaml](../../devices/pool-controller.yaml).
+
+## Configuration Options
+### `pool_control`
+- **time_id** (Optional, ID): The time source. Required when any pump has schedules.
+- **boot_delay** (Optional, time, default `30s`): How long every relay stays off after boot.
+- **interlocks** (Optional, list of binary sensor IDs): While any is on, or has no state yet, everything is stopped.
+- **pumps** (Required, list): The pumps, see below.
+- **heaters** (Optional, list): The heaters, see below.
+- **on_fault** (Optional, automation): Runs when a pump is stopped by a fault. `device` and `reason` are available as strings.
+- **on_warning** (Optional, automation): Runs when a warning is raised, with the same variables.
+
+### Pump
+- **id** (Required, ID): Names the pump. It is also the name used in the log and passed to `on_fault`.
+- **output** (Required, ID): The binary output of the pump's relay.
+- **requires** (Optional): Another pump that must be running for this one to run. Either the pump's ID, or:
+  - **pump** (Required, ID): The pump this one needs.
+  - **lead_time** (Optional, time, default `5s`): How long the required pump must have been running before this one starts.
+  - **run_on_time** (Optional, time, default `5s`): How long the required pump keeps running after this one stops.
+- **flow_sensor** (Optional, ID): A binary sensor that is on while water flows.
+- **current_sensor** (Optional, ID): A sensor of the pump's current.
+- **current_on_threshold** (Optional, current, default `0.5A`): The current at or above which the pump counts as running.
+- **sensor_timeout** (Optional, time, default `30s`): A current sensor that has not published for this long counts as lost.
+- **not_running_action** (Optional, default `warn`): `warn` or `fault`: what to do when the pump is on but not proven running.
+- **prime_timeout** (Optional, time, default `30s`): How long a pump may take to prove it is running after it starts.
+- **loss_timeout** (Optional, time, default `5s`): How long a running pump may lose its proof before it counts as not running.
+- **retry_delay** (Optional, time, default `5min`): How long a pump stopped by a fault waits before it tries again.
+- **max_retries** (Optional, integer, default `2`): How many times a fault is retried before it latches.
+- **unexpected_flow_timeout** (Optional, time, default `30s`): How long flow or current may continue after the relay opens before a warning is raised.
+- **min_on_time** (Optional, time, default `0s`) and **min_off_time** (Optional, time, default `60s`): Limits on how fast the relay may cycle. A fault, an interlock or service mode stops the pump at once regardless.
+- **interlocks** (Optional, list of binary sensor IDs): As on the hub, for this pump only.
+- **schedule_offset** (Optional, time, default `0min`): Shifts the pump's run time within each hour by up to 59 minutes, so two pumps do not start at the same moment.
+- **schedules** (Optional, list): The schedules to select from. Each has:
+  - **name** (Required, string): The option shown in the schedule select.
+  - **windows** (Required, list): Each window has:
+    - **start** (Required, `HH:MM`) and **end** (Required, `HH:MM`, up to `24:00`): The window. It cannot cross midnight; use two windows.
+    - **minutes_per_hour** (Optional, 1 to 60, default `60`): How long the pump runs in each clock hour of the window.
+    - **days_of_week** (Optional, default every day): For example `MON-FRI` or `SAT,SUN`.
+
+  Windows of one schedule must not overlap on a day they share.
+
+### Heater
+- **id** (Required, ID), **output** (Required, ID): As for a pump.
+- **requires** (Required, ID): The pump that moves water through the heater.
+- **temperature_sensor** (Required, ID): The water temperature the thermostat acts on.
+- **temperature_timeout** (Optional, time, default `2min`): A temperature sensor that has not published for this long counts as lost, and the heater stops.
+- **settle_time** (Optional, time, default `60s`): How long the pump must have been running before the temperature is trusted and the heater may fire.
+- **cooldown_time** (Optional, time, default `10min`): How long the pump keeps running after the heater stops.
+- **start_pump** (Optional, boolean, default `false`): Let the heater start its pump when it wants heat. Leave it off when the temperature is only right while the pump runs.
+- **min_on_time** and **min_off_time** (Optional, time, default `3min`): Limits on how fast the heater may cycle.
+- **heat_deadband** (Optional, temperature difference, default `0.5°F`): How far below the target the water must fall before heating starts.
+- **heat_overrun** (Optional, temperature difference, default `0.5°F`): How far above the target heating continues.
+- **interlocks** (Optional, list of binary sensor IDs): As on the hub, for this heater only.
+
+### Entities
+Every entity takes the usual entity options, including `device_id`.
+
+| Platform | Needs | Entity | What it is |
+|---|---|---|---|
+| `switch` | `pump_id` | `pump` | Turns the pump on or off until its schedule next changes state. Shows the relay. |
+| `switch` | | `service_mode` | Stops everything and blocks every start. |
+| `select` | `pump_id` | `mode` | `Off`, `Auto` or `On`. |
+| `select` | `pump_id` | `schedule` | The schedule `Auto` follows. |
+| `binary_sensor` | `pump_id` | `running` | The pump is proven running. |
+| `binary_sensor` | `pump_id` or `heater_id` | `problem` | A warning or fault is active. |
+| `text_sensor` | `pump_id` or `heater_id` | `status` | The one reason the equipment is in its current state. |
+| `button` | `pump_id` | `reset_fault` | Clears a fault. |
+| `button` | | `stop_all` | Opens every relay now and sets every pump and heater to off. |
+| `sensor` | `pump_id` | `runtime_today` | Hours the pump has run since midnight. |
+| `sensor` | `pump_id` | `circulating` | A list of sensors, see below. |
+| `climate` | `heater_id` | | The heater's thermostat. `default_target_temperature` (default `80°F`) applies until a target is set. |
+
+A **circulating** sensor republishes another sensor (`source_id`) only while the pump has been running for `settle_time` (default `60s`), and keeps its last value otherwise. Use it for probes in the plumbing, such as pH, ORP and temperature, which read standing water when the pump is off. It takes its unit, icon, device class and decimals from the source.
+
+### Actions and conditions
+```yaml
+- pool_control.pump.set_mode:
+    id: main_pump
+    mode: AUTO          # OFF, AUTO or ON
+- pool_control.pump.run_for:
+    id: cleaner_pump
+    duration: 2h        # run now, whatever the schedule says
+- pool_control.pump.reset_fault: main_pump
+- pool_control.stop_all:
+
+- if:
+    condition:
+      pool_control.pump.is_running: main_pump
+- if:
+    condition:
+      pool_control.pump.has_fault: main_pump
+```
+
+## Tests
+The control logic is in `pool_core.cpp`, which includes no ESPHome header, so it is tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.
+
+```
+python scripts/run_unit_tests.py        # C++ logic tests; add --zig on a machine with no compiler
+pytest tests/components/pool_control    # config and code generation tests; needs `pip install esphome pytest`
+```

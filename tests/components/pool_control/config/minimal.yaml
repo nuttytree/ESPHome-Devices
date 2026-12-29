@@ -1,0 +1,27 @@
+---
+# The least pool_control accepts: one pump on one relay, with no sensors, no
+# schedule, no clock and no entities.
+esphome:
+  name: pool-control-minimal
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ../../../../components
+    components: [pool_control]
+
+logger:
+
+output:
+  - platform: template
+    id: pump_relay
+    type: binary
+    write_action:
+      - logger.log: pump relay
+
+pool_control:
+  pumps:
+    - id: pump
+      output: pump_relay

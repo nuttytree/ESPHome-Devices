@@ -62,6 +62,25 @@ jobs:
           done
           exit $status
 
+  # Tests under tests/: component logic built with a plain C++ compiler and
+  # GoogleTest (no ESPHome toolchain), and schema and code generation tests that
+  # run ESPHome's own validation in process. Both take seconds.
+  unit-tests:
+    name: unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Unpinned, the same as the config job above.
+      - name: Install ESPHome and the test tools
+        run: pip install esphome pytest cmake ninja
+      - name: Run the C++ logic tests
+        run: python scripts/run_unit_tests.py
+      - name: Run the config and code generation tests
+        run: pytest tests
+
   # Compiling proves the custom C++ components in components/ still build, and
   # the build then feeds clang-tidy (see scripts/clang_tidy.py -- it needs a
   # compiled build's flags and generated defines.h). The matrix is the smallest
@@ -86,6 +105,8 @@ jobs:
       matrix:
         include:
           - device: pool             # esp32s3 / esp-idf: pool_controller
+            platform: esp32
+          - device: pool-controller  # esp32s3 / esp-idf: pool_control
             platform: esp32
           - device: water-heater     # esp32 / esp-idf: high_temp_water_heater
             platform: esp32

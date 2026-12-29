@@ -1,0 +1,251 @@
+---
+# Every option, entity, action, condition and trigger of pool_control, on the host
+# platform so that it validates without a microcontroller toolchain.
+esphome:
+  name: pool-control-full
+  devices:
+    - id: pump_device
+      name: Pool Pump
+      relation: child
+    - id: heater_device
+      name: Pool Heater
+      relation: child
+  on_boot:
+    then:
+      - pool_control.pump.set_mode:
+          id: main_pump
+          mode: AUTO
+      - pool_control.pump.set_mode:
+          id: main_pump
+          mode: !lambda "return esphome::pool_control::PumpMode::ON;"
+      - pool_control.pump.run_for:
+          id: cleaner_pump
+          duration: 2h
+      - pool_control.pump.reset_fault: main_pump
+      - if:
+          condition:
+            and:
+              - pool_control.pump.is_running: main_pump
+              - not:
+                  pool_control.pump.has_fault: cleaner_pump
+          then:
+            - pool_control.stop_all:
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ../../../../components
+    components: [pool_control]
+
+logger:
+
+time:
+  - platform: host
+    id: clock_source
+
+output:
+  - platform: template
+    id: main_relay
+    type: binary
+    write_action:
+      - logger.log: main relay
+  - platform: template
+    id: cleaner_relay
+    type: binary
+    write_action:
+      - logger.log: cleaner relay
+  - platform: template
+    id: heater_relay
+    type: binary
+    write_action:
+      - logger.log: heater relay
+
+pool_control:
+  time_id: clock_source
+  boot_delay: 45s
+  interlocks:
+    - emergency_stop
+  on_fault:
+    - logger.log:
+        format: "%s fault: %s"
+        args: [device, reason]
+  on_warning:
+    then:
+      - logger.log:
+          format: "%s warning: %s"
+          args: [device, reason]
+  pumps:
+    # Listed before the pump it requires, on purpose: the order must not matter.
+    - id: cleaner_pump
+      output: cleaner_relay
+      requires:
+        pump: main_pump
+        lead_time: 10s
+        run_on_time: 15s
+      flow_sensor: cleaner_flow
+      not_running_action: fault
+      min_on_time: 1min
+      min_off_time: 2min
+      schedule_offset: 15min
+      interlocks: [cover_closed]
+      schedules:
+        - name: Daily
+          windows:
+            - start: "09:00"
+              end: "11:00"
+    - id: main_pump
+      output: main_relay
+      flow_sensor: main_flow
+      current_sensor: main_current
+      current_on_threshold: 1.5A
+      sensor_timeout: 20s
+      not_running_action: warn
+      prime_timeout: 40s
+      loss_timeout: 8s
+      retry_delay: 10min
+      max_retries: 3
+      unexpected_flow_timeout: 1min
+      schedules:
+        - name: Summer
+          windows:
+            - start: "08:00"
+              end: "20:00"
+              minutes_per_hour: 30
+              days_of_week: MON-FRI
+            - start: "06:30"
+              end: "24:00"
+              days_of_week: SAT,SUN
+        - name: Winter
+          windows:
+            - start: "12:00"
+              end: "13:00"
+              minutes_per_hour: 15
+  heaters:
+    - id: pool_heater
+      output: heater_relay
+      requires: main_pump
+      temperature_sensor: water_temperature
+      temperature_timeout: 90s
+      settle_time: 2min
+      cooldown_time: 5min
+      start_pump: true
+      min_on_time: 4min
+      min_off_time: 5min
+      heat_deadband: 1°F
+      heat_overrun: 0.5°C
+      interlocks: [cover_closed]
+
+binary_sensor:
+  - platform: template
+    id: main_flow
+  - platform: template
+    id: cleaner_flow
+  - platform: template
+    id: emergency_stop
+  - platform: template
+    id: cover_closed
+  - platform: pool_control
+    pump_id: main_pump
+    running:
+      name: Running
+      device_id: pump_device
+    problem:
+      name: Problem
+      device_id: pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    running:
+      name: Cleaner Running
+  - platform: pool_control
+    heater_id: pool_heater
+    problem:
+      name: Problem
+      device_id: heater_device
+
+sensor:
+  - platform: template
+    id: main_current
+    unit_of_measurement: A
+  - platform: template
+    id: water_temperature
+    unit_of_measurement: °C
+    device_class: temperature
+    accuracy_decimals: 2
+  - platform: template
+    id: ph_raw
+    icon: mdi:ph
+    accuracy_decimals: 2
+  - platform: pool_control
+    pump_id: main_pump
+    runtime_today:
+      name: Runtime Today
+      device_id: pump_device
+    circulating:
+      - id: pool_temperature
+        name: Pool Temperature
+        source_id: water_temperature
+      - name: pH
+        source_id: ph_raw
+        settle_time: 5min
+        accuracy_decimals: 1
+
+text_sensor:
+  - platform: pool_control
+    pump_id: main_pump
+    status:
+      name: Status
+      device_id: pump_device
+  - platform: pool_control
+    heater_id: pool_heater
+    status:
+      name: Status
+      device_id: heater_device
+
+switch:
+  - platform: pool_control
+    pump_id: main_pump
+    pump:
+      name: Pump
+      device_id: pump_device
+    service_mode:
+      name: Service Mode
+  - platform: pool_control
+    pump_id: cleaner_pump
+    pump:
+      name: Cleaner
+
+select:
+  - platform: pool_control
+    pump_id: main_pump
+    mode:
+      name: Mode
+      device_id: pump_device
+    schedule:
+      name: Schedule
+      device_id: pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    mode:
+      name: Cleaner Mode
+
+button:
+  - platform: pool_control
+    pump_id: main_pump
+    reset_fault:
+      name: Reset Fault
+      device_id: pump_device
+    stop_all:
+      name: Stop All
+  - platform: pool_control
+    pump_id: cleaner_pump
+    reset_fault:
+      name: Cleaner Reset Fault
+
+climate:
+  - platform: pool_control
+    heater_id: pool_heater
+    name: Heater
+    device_id: heater_device
+    default_target_temperature: 82°F
