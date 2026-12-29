@@ -43,47 +43,46 @@ void BedSensor::update() {
     this->last_updated_side_one_ = false;
   }
 
-  float side_one_percent = (1024 - this->side_one_value_) * 100 / 1024;
-  ESP_LOGV(TAG, "Side one percent: %f", side_one_percent);
-  bool side_one_in_bed = side_one_percent > 75;
-  ESP_LOGV(TAG, "Side one state: %d", side_one_in_bed);
-
-  float side_two_percent = (1024 - this->side_two_value_) * 100 / 1024;
-  ESP_LOGV(TAG, "Side two percent: %f", side_two_percent);
-  bool side_two_in_bed = side_two_percent > 75;
-  ESP_LOGV(TAG, "Side two state: %d", side_two_in_bed);
-
-  bool someone_in_bed = !side_one_in_bed && !side_two_in_bed && side_one_percent > 40 && side_two_percent > 40;
-  int count = (side_one_in_bed ? 1 : 0) + (side_two_in_bed ? 1 : 0) + (someone_in_bed ? 1 : 0);
+  const Occupancy occupancy = evaluate(this->side_one_value_, this->side_two_value_);
+  ESP_LOGV(TAG, "Side one percent: %f", occupancy.side_one_percent);
+  ESP_LOGV(TAG, "Side one state: %d", occupancy.side_one);
+  ESP_LOGV(TAG, "Side two percent: %f", occupancy.side_two_percent);
+  ESP_LOGV(TAG, "Side two state: %d", occupancy.side_two);
 
 #ifdef USE_BINARY_SENSOR
   if (this->side_one_binary_sensor_ != nullptr) {
-    this->side_one_binary_sensor_->publish_state(side_one_in_bed);
+    this->side_one_binary_sensor_->publish_state(occupancy.side_one);
   }
   if (this->side_two_binary_sensor_ != nullptr) {
-    this->side_two_binary_sensor_->publish_state(side_two_in_bed);
+    this->side_two_binary_sensor_->publish_state(occupancy.side_two);
   }
   if (this->someone_binary_sensor_ != nullptr) {
-    this->someone_binary_sensor_->publish_state(someone_in_bed);
+    this->someone_binary_sensor_->publish_state(occupancy.someone);
   }
 #endif
 
   if (this->count_sensor_ != nullptr) {
-    this->count_sensor_->publish_state(count);
+    this->count_sensor_->publish_state(occupancy.count);
   }
 
 #ifdef USE_TEXT_SENSOR
   if (this->status_text_sensor_ != nullptr) {
-    if (count == 0) {
-      this->status_text_sensor_->publish_state("Empty");
-    } else if (count == 2) {
-      this->status_text_sensor_->publish_state(this->combined_name_);
-    } else if (side_one_in_bed) {
-      this->status_text_sensor_->publish_state(this->side_one_name_);
-    } else if (side_two_in_bed) {
-      this->status_text_sensor_->publish_state(this->side_two_name_);
-    } else {
-      this->status_text_sensor_->publish_state(this->someone_name_);
+    switch (occupancy.status) {
+      case Status::EMPTY:
+        this->status_text_sensor_->publish_state("Empty");
+        break;
+      case Status::BOTH:
+        this->status_text_sensor_->publish_state(this->combined_name_);
+        break;
+      case Status::SIDE_ONE:
+        this->status_text_sensor_->publish_state(this->side_one_name_);
+        break;
+      case Status::SIDE_TWO:
+        this->status_text_sensor_->publish_state(this->side_two_name_);
+        break;
+      case Status::SOMEONE:
+        this->status_text_sensor_->publish_state(this->someone_name_);
+        break;
     }
   }
 #endif

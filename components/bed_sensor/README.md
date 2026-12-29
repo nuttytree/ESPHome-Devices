@@ -57,7 +57,7 @@ text_sensor:
 ```
 
 ## Configuration Variables
-The `bed_sensor` component holds the hardware and naming configuration. Its entities are configured under the `binary_sensor`, `sensor` and `text_sensor` platforms, and each of them is optional.
+The `bed_sensor` component holds the hardware and naming configuration. Only one `bed_sensor` is allowed per device. Its entities are configured under the `binary_sensor`, `sensor` and `text_sensor` platforms, and each of them is optional.
 
 ### `bed_sensor` Component
 * **id** (Optional, id): Manually specify the component ID used for code generation and by the platforms below.
@@ -71,18 +71,18 @@ The `bed_sensor` component holds the hardware and naming configuration. Its enti
 
 ### `binary_sensor` Platform
 All support the standard binary sensor options and default to `device_class: occupancy` and `icon: mdi:bed`.
-* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Only needed when there is more than one.
+* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Defaults to the one on the device, so it is normally left out.
 * **side_one** (Optional): `true` when side one is occupied.
 * **side_two** (Optional): `true` when side two is occupied.
 * **someone** (Optional): `true` when someone is in the bed but in the middle, not on one side or the other.
 
 ### `sensor` Platform
 All support the standard sensor options.
-* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Only needed when there is more than one.
+* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Defaults to the one on the device, so it is normally left out.
 * **side_one_value** (Optional): The raw ADC value for side one. Defaults to `icon: mdi:numeric`, `accuracy_decimals: 0`, and `entity_category: diagnostic`.
 * **side_two_value** (Optional): The raw ADC value for side two. Same defaults as `side_one_value`.
 * **count** (Optional): The total number of occupants detected (0–2). Defaults to `icon: mdi:counter` and `accuracy_decimals: 0`.
 
 ### `text_sensor` Platform
-* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Only needed when there is more than one.
+* **bed_sensor_id** (Optional, id): The ID of the `bed_sensor` component. Defaults to the one on the device, so it is normally left out.
 * **status** (Optional): A human-readable occupancy status (e.g. "Empty", "Alice", "Alice and Bob"). Supports the standard text sensor options and defaults to `icon: mdi:bed`.
