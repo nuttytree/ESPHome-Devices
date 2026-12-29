@@ -1,0 +1,1041 @@
+"""Configuration and code generation tests for pool_control.
+
+These run ESPHome's own validation and code generation on small configs, in process, so
+they need the esphome package but no toolchain. The control logic has its own C++ tests
+next to this file.
+
+Run with: pytest tests/components/pool_control
+"""
+
+from collections.abc import Callable, Generator
+from pathlib import Path
+import re
+import textwrap
+
+from esphome import final_validate
+from esphome.__main__ import generate_cpp_contents
+from esphome.config import Config, load_config
+from esphome.core import CORE
+import pytest
+
+HERE = Path(__file__).parent
+COMPONENTS = HERE.parents[2] / "components"
+
+# What every generated config starts with. The entities here are only there to be
+# referred to by id.
+BASE = f"""
+esphome:
+  name: pool-control-test
+host:
+external_components:
+  - source:
+      type: local
+      path: {COMPONENTS.as_posix()}
+    components: [pool_control]
+logger:
+time:
+  - platform: host
+    id: clock_source
+output:
+  - platform: template
+    id: relay_a
+    type: binary
+    write_action:
+      - logger.log: a
+  - platform: template
+    id: relay_b
+    type: binary
+    write_action:
+      - logger.log: b
+  - platform: template
+    id: relay_c
+    type: binary
+    write_action:
+      - logger.log: c
+  - platform: template
+    id: relay_d
+    type: binary
+    write_action:
+      - logger.log: d
+"""
+
+SENSORS = """
+binary_sensor:
+  - platform: template
+    id: flow_a
+sensor:
+  - platform: template
+    id: current_a
+  - platform: template
+    id: temperature
+"""
+
+PUMP_A = """
+pool_control:
+  pumps:
+    - id: pump_a
+      output: relay_a
+"""
+
+# Goes straight after PUMP_A, or after any pool_control block that ends with its pumps
+HEATER = """
+  heaters:
+    - id: heater
+      output: relay_d
+      requires: pump_a
+      temperature_sensor: temperature
+"""
+
+
+@pytest.fixture(autouse=True)
+def reset_core() -> Generator[None]:
+    """Leave nothing of one config behind for the next."""
+    token = final_validate.full_config.set(Config())
+    yield
+    final_validate.full_config.reset(token)
+    CORE.reset()
+
+
+def _write(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "test.yaml"
+    path.write_text(BASE + textwrap.dedent(body), encoding="utf-8")
+    return path
+
+
+def _errors(path: Path) -> list[str]:
+    CORE.config_path = path
+    return [str(error) for error in load_config({}).errors]
+
+
+@pytest.fixture
+def errors(tmp_path: Path) -> Callable[[str], list[str]]:
+    """Validate a config made of BASE and the given YAML, and return its errors."""
+    return lambda body: _errors(_write(tmp_path, body))
+
+
+@pytest.fixture
+def generate() -> Callable[[Path], str]:
+    """Validate a config file, generate its C++ and return the generated source."""
+
+    def generator(path: Path) -> str:
+        CORE.config_path = path
+        config = load_config({})
+        assert not config.errors, [str(error) for error in config.errors]
+        CORE.config = config
+        generate_cpp_contents(config)
+        return CORE.cpp_global_section + CORE.cpp_main_section
+
+    return generator
+
+
+@pytest.fixture
+def generate_body(
+    tmp_path: Path, generate: Callable[[Path], str]
+) -> Callable[[str], str]:
+    """Like generate, for a config made of BASE and the given YAML."""
+    return lambda body: generate(_write(tmp_path, body))
+
+
+def _defines() -> dict[str, str]:
+    """The generated defines and their values as written in C++."""
+    return {define.name: str(define.value) for define in CORE.defines}
+
+
+def _assert_invalid(found: list[str], expected: str) -> None:
+    assert found, f"The config is valid, expected an error with '{expected}'"
+    assert any(expected in error for error in found), found
+
+
+# ── Configs that must validate and generate ──────────────────────────────────
+
+
+def test_minimal_config(generate: Callable[[Path], str]) -> None:
+    main = generate(HERE / "config" / "minimal.yaml")
+
+    defines = _defines()
+    assert defines["POOL_CONTROL_PUMP_COUNT"] == "1"
+    assert defines["POOL_CONTROL_MAX_WINDOWS"] == "1"
+    # Without a heater none of the heater code is compiled
+    assert "USE_POOL_CONTROL_HEATER" not in defines
+    assert "register_pump(pump)" in main
+    assert "register_heater" not in main
+    assert "pump->set_output(pump_relay)" in main
+    assert "pump->set_schedule_count(0)" in main
+    assert 'pump->set_name("pump")' in main
+    # Nothing optional is wired up
+    for setter in ("set_upstream", "set_flow_sensor", "set_current_sensor", "set_time"):
+        assert setter not in main
+
+
+def test_full_config(generate: Callable[[Path], str]) -> None:
+    main = generate(HERE / "config" / "full.yaml")
+
+    defines = _defines()
+    assert defines["POOL_CONTROL_PUMP_COUNT"] == "2"
+    assert defines["POOL_CONTROL_HEATER_COUNT"] == "1"
+    # The main pump has three windows over its two schedules, the cleaner one
+    assert defines["POOL_CONTROL_MAX_WINDOWS"] == "3"
+    assert "USE_POOL_CONTROL_HEATER" in defines
+
+    # Hub
+    assert "set_boot_delay(45000)" in main
+    assert "set_time(clock_source)" in main
+    assert "set_interlocks({emergency_stop})" in main
+
+    # Cleaner pump
+    assert "cleaner_pump->set_upstream(main_pump)" in main
+    assert "cleaner_pump->set_lead_time(10000)" in main
+    assert "cleaner_pump->set_run_on_time(15000)" in main
+    assert "cleaner_pump->set_flow_sensor(cleaner_flow)" in main
+    assert "NotRunningAction::FAULT" in main
+    assert "cleaner_pump->set_min_on_time(60000)" in main
+    assert "cleaner_pump->set_min_off_time(120000)" in main
+    assert "cleaner_pump->set_schedule_offset(15)" in main
+    assert "cleaner_pump->set_interlocks({cover_closed})" in main
+    assert "cleaner_pump->add_window(0, 540, 660, 60, 127)" in main
+
+    # Main pump
+    assert "main_pump->set_current_sensor(main_current)" in main
+    assert "main_pump->set_current_on_threshold(1.5f)" in main
+    assert "main_pump->set_sensor_timeout(20000)" in main
+    assert "NotRunningAction::WARN" in main
+    assert "main_pump->set_prime_timeout(40000)" in main
+    assert "main_pump->set_loss_timeout(8000)" in main
+    assert "main_pump->set_retry_delay(600000)" in main
+    assert "main_pump->set_max_retries(3)" in main
+    assert "main_pump->set_unexpected_timeout(60000)" in main
+    assert "main_pump->set_min_off_time(60000)" in main
+    assert "main_pump->set_schedule_count(2)" in main
+    # Monday to Friday is bits 1 to 5, the weekend bits 0 and 6
+    assert "main_pump->add_window(0, 480, 1200, 30, 62)" in main
+    assert "main_pump->add_window(0, 390, 1440, 60, 65)" in main
+    assert "main_pump->add_window(1, 720, 780, 15, 127)" in main
+
+    # Heater
+    assert "pool_heater->set_upstream(main_pump)" in main
+    assert "pool_heater->set_temperature_sensor(water_temperature)" in main
+    assert "pool_heater->set_temperature_timeout(90000)" in main
+    assert "pool_heater->set_settle_time(120000)" in main
+    assert "pool_heater->set_cooldown_time(300000)" in main
+    assert "pool_heater->set_start_pump(true)" in main
+    assert "pool_heater->set_min_on_time(240000)" in main
+    assert "pool_heater->set_min_off_time(300000)" in main
+    assert "pool_heater->set_heat_overrun(0.5f)" in main
+    deadband = re.search(r"pool_heater->set_heat_deadband\(([0-9.]+)f\)", main)
+    assert deadband is not None
+    assert float(deadband[1]) == pytest.approx(1 / 1.8)
+
+    # Entities
+    for setter in (
+        "main_pump->set_running_binary_sensor(",
+        "main_pump->set_problem_binary_sensor(",
+        "cleaner_pump->set_running_binary_sensor(",
+        "pool_heater->set_problem_binary_sensor(",
+        "main_pump->set_runtime_today_sensor(",
+        "main_pump->set_status_text_sensor(",
+        "pool_heater->set_status_text_sensor(",
+        "main_pump->set_pump_switch(",
+        "cleaner_pump->set_pump_switch(",
+        "set_service_mode_switch(",
+        "main_pump->set_mode_select(",
+        "main_pump->set_schedule_select(",
+        "cleaner_pump->set_mode_select(",
+    ):
+        assert setter in main, setter
+    assert "main_pump->command_manual(state)" in main
+    assert "command_service_mode(state)" in main
+    assert "main_pump->command_mode_index(index)" in main
+    assert "main_pump->command_schedule(index)" in main
+    assert "main_pump->command_reset_fault()" in main
+    assert "cleaner_pump->command_reset_fault()" in main
+    assert "command_stop_all()" in main
+    assert '"Off", "Auto", "On"' in main
+    assert '"Summer", "Winter"' in main
+
+    # Circulating sensors
+    assert "pool_temperature->set_pump(main_pump)" in main
+    assert "pool_temperature->set_source(water_temperature)" in main
+    assert "pool_temperature->set_settle_time(60000)" in main
+    assert "set_source(ph_raw)" in main
+    assert "set_settle_time(300000)" in main
+
+    # Climate
+    assert "set_parent(pool_heater)" in main
+    target = re.search(r"set_default_target_temperature\(([0-9.]+)f\)", main)
+    assert target is not None
+    assert float(target[1]) == pytest.approx((82 - 32) / 1.8)
+
+    # Actions and triggers
+    assert "main_pump->command_mode(pool_control::PumpMode::AUTO)" in main
+    assert "return esphome::pool_control::PumpMode::ON;" in main
+    assert "cleaner_pump->command_run_for(7200000)" in main
+    assert "main_pump->running()" in main
+    assert "cleaner_pump->has_fault()" in main
+    assert "add_on_fault_callback(" in main
+    assert "add_on_warning_callback(" in main
+
+
+def test_pumps_are_registered_upstream_first(generate: Callable[[Path], str]) -> None:
+    """The core decides the pumps in registration order: a pump after the one it requires."""
+    main = generate(HERE / "config" / "full.yaml")
+
+    assert main.index("register_pump(main_pump)") < main.index(
+        "register_pump(cleaner_pump)"
+    )
+    # and each pump exists before something points at it
+    assert main.index("new(main_pump)") < main.index(
+        "cleaner_pump->set_upstream(main_pump)"
+    )
+
+
+def test_chain_declared_backwards_is_sorted(
+    generate_body: Callable[[str], str],
+) -> None:
+    main = generate_body(
+        """
+        pool_control:
+          pumps:
+            - id: pump_c
+              output: relay_c
+              requires: pump_b
+            - id: pump_b
+              output: relay_b
+              requires: pump_a
+            - id: pump_a
+              output: relay_a
+            - id: pump_d
+              output: relay_d
+              requires: pump_a
+        """
+    )
+
+    order = [main.index(f"register_pump(pump_{name})") for name in "abcd"]
+    assert order[0] < order[1] < order[2]
+    assert order[0] < order[3]
+    assert _defines()["POOL_CONTROL_PUMP_COUNT"] == "4"
+
+
+def test_requires_short_form_uses_default_times(
+    generate_body: Callable[[str], str],
+) -> None:
+    main = generate_body(
+        """
+        pool_control:
+          pumps:
+            - id: pump_a
+              output: relay_a
+            - id: pump_b
+              output: relay_b
+              requires: pump_a
+        """
+    )
+
+    assert "pump_b->set_upstream(pump_a)" in main
+    assert "pump_b->set_lead_time(5000)" in main
+    assert "pump_b->set_run_on_time(5000)" in main
+
+
+def test_pump_defaults(generate_body: Callable[[str], str]) -> None:
+    """The defaults the design document promises."""
+    main = generate_body(
+        """
+        pool_control:
+          pumps:
+            - id: pump_a
+              output: relay_a
+        """
+    )
+
+    for call in (
+        "set_boot_delay(30000)",
+        "pump_a->set_sensor_timeout(30000)",
+        "NotRunningAction::WARN",
+        "pump_a->set_prime_timeout(30000)",
+        "pump_a->set_loss_timeout(5000)",
+        "pump_a->set_retry_delay(300000)",
+        "pump_a->set_max_retries(2)",
+        "pump_a->set_unexpected_timeout(30000)",
+        "pump_a->set_min_on_time(0)",
+        "pump_a->set_min_off_time(60000)",
+        "pump_a->set_schedule_offset(0)",
+    ):
+        assert call in main, call
+
+
+def test_heater_defaults(generate_body: Callable[[str], str]) -> None:
+    main = generate_body(
+        PUMP_A
+        + HEATER
+        + SENSORS
+        + textwrap.dedent(
+            """
+            climate:
+              - platform: pool_control
+                heater_id: heater
+                name: Heater
+            """
+        )
+    )
+
+    for call in (
+        "heater->set_temperature_timeout(120000)",
+        "heater->set_settle_time(60000)",
+        "heater->set_cooldown_time(600000)",
+        "heater->set_start_pump(false)",
+        "heater->set_min_on_time(180000)",
+        "heater->set_min_off_time(180000)",
+    ):
+        assert call in main, call
+    for setter in ("set_heat_deadband", "set_heat_overrun"):
+        value = re.search(rf"heater->{setter}\(([0-9.]+)f\)", main)
+        assert value is not None
+        assert float(value[1]) == pytest.approx(0.5 / 1.8)
+    target = re.search(r"set_default_target_temperature\(([0-9.]+)f\)", main)
+    assert target is not None
+    assert float(target[1]) == pytest.approx((80 - 32) / 1.8)
+
+
+def test_preference_keys_differ_per_pump(generate_body: Callable[[str], str]) -> None:
+    main = generate_body(
+        """
+        pool_control:
+          pumps:
+            - id: pump_a
+              output: relay_a
+            - id: pump_b
+              output: relay_b
+        """
+    )
+
+    keys = re.findall(r"set_preference_key\((\d+)(?:UL)?\)", main)
+    assert len(keys) == 2
+    assert keys[0] != keys[1]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "expected"),
+    [
+        ('"08:00"', '"20:00"', "480, 1200"),
+        ('"00:00"', '"24:00"', "0, 1440"),
+        ('"6:05"', '"06:06"', "365, 366"),
+        # Unquoted, YAML turns these into base 60 numbers, which are the minutes
+        ("8:30", "20:15", "510, 1215"),
+        ("1:00", "23:59", "60, 1439"),
+    ],
+)
+def test_window_times(
+    generate_body: Callable[[str], str], start: str, end: str, expected: str
+) -> None:
+    main = generate_body(
+        f"""
+        pool_control:
+          time_id: clock_source
+          pumps:
+            - id: pump_a
+              output: relay_a
+              schedules:
+                - name: Only
+                  windows:
+                    - start: {start}
+                      end: {end}
+        """
+    )
+
+    assert f"pump_a->add_window(0, {expected}, 60, 127)" in main
+
+
+def test_windows_may_touch_and_share_times_on_other_days(
+    errors: Callable[[str], list[str]],
+) -> None:
+    assert not errors(
+        """
+        pool_control:
+          time_id: clock_source
+          pumps:
+            - id: pump_a
+              output: relay_a
+              schedules:
+                - name: Only
+                  windows:
+                    - start: "08:00"
+                      end: "12:00"
+                      days_of_week: MON-FRI
+                    - start: "12:00"
+                      end: "16:00"
+                      days_of_week: MON-FRI
+                    - start: "08:00"
+                      end: "16:00"
+                      days_of_week: SAT
+                    - start: "08:00"
+                      end: "16:00"
+                      days_of_week: SUN
+        """
+    )
+
+
+# ── Configs that must be rejected ────────────────────────────────────────────
+
+
+def _pump_with(option: str) -> str:
+    return f"""
+        pool_control:
+          time_id: clock_source
+          pumps:
+            - id: pump_a
+              output: relay_a
+              {option}
+        """
+
+
+def _schedule_with(windows: str) -> str:
+    indented = textwrap.indent(textwrap.dedent(windows).strip(), " " * 20)
+    return f"""
+        pool_control:
+          time_id: clock_source
+          pumps:
+            - id: pump_a
+              output: relay_a
+              schedules:
+                - name: Only
+                  windows:
+{indented}
+        """
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            """
+            pool_control:
+              pumps: []
+            """,
+            "length",
+            id="no pumps",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              pumps:
+                - output: relay_a
+            """,
+            "required key not provided @ data['pool_control']['pumps'][0]['id']",
+            id="pump without id",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              pumps:
+                - id: pump_a
+            """,
+            "required key not provided @ data['pool_control']['pumps'][0]['output']",
+            id="pump without output",
+        ),
+        pytest.param(
+            _pump_with("requires: pump_a"),
+            "requires itself",
+            id="pump requires itself",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              pumps:
+                - id: pump_a
+                  output: relay_a
+                  requires: pump_c
+                - id: pump_b
+                  output: relay_b
+                  requires: pump_a
+                - id: pump_c
+                  output: relay_c
+                  requires: pump_b
+            """,
+            "must not form a loop",
+            id="three pumps in a loop",
+        ),
+        pytest.param(
+            _pump_with("requires: nothing_by_this_name"),
+            "Couldn't find ID 'nothing_by_this_name'",
+            id="requires an unknown id",
+        ),
+        pytest.param(
+            _pump_with("requires: relay_b"),
+            "relay_b",
+            id="requires something that is not a pump",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              pumps:
+                - id: pump_a
+                  output: relay_a
+                  schedules:
+                    - name: Only
+                      windows:
+                        - start: "08:00"
+                          end: "09:00"
+            """,
+            "set time_id on pool_control",
+            id="schedules without a clock",
+        ),
+        pytest.param(
+            _pump_with("not_running_action: explode"),
+            "Unknown value 'EXPLODE'",
+            id="unknown not_running_action",
+        ),
+        pytest.param(
+            _pump_with("current_on_threshold: 0A"),
+            "value must be higher than 0",
+            id="zero current threshold",
+        ),
+        pytest.param(
+            _pump_with("max_retries: 11"),
+            "value must be at most 10",
+            id="too many retries",
+        ),
+        pytest.param(
+            _pump_with("schedule_offset: 60min"),
+            "value must be at most",
+            id="schedule offset of a full hour",
+        ),
+        pytest.param(
+            _pump_with("schedules: []"),
+            "length",
+            id="empty schedule list",
+        ),
+        pytest.param(
+            _pump_with("made_up_option: 1"),
+            "extra keys not allowed",
+            id="unknown pump option",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "10:00"
+                  end: "10:00"
+                """
+            ),
+            "must be before",
+            id="window of no length",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "22:00"
+                  end: "06:00"
+                """
+            ),
+            "cannot cross midnight",
+            id="window across midnight",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "12:00"
+                - start: "11:59"
+                  end: "14:00"
+                """
+            ),
+            "overlaps window 2",
+            id="overlapping windows",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "12:00"
+                  days_of_week: MON-WED
+                - start: "09:00"
+                  end: "10:00"
+                  days_of_week: WED-FRI
+                """
+            ),
+            "on a day they share",
+            id="overlapping windows on one shared day",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "24:00"
+                  end: "24:00"
+                """
+            ),
+            "no later than 23:59",
+            id="start at 24:00",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "25:00"
+                """
+            ),
+            "no later than 24:00",
+            id="end after 24:00",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:60"
+                  end: "10:00"
+                """
+            ),
+            "Minutes must be 00 to 59",
+            id="minute 60",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: 8
+                  end: "10:00"
+                """
+            ),
+            "HH:MM",
+            id="bare number as a time",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: 8am
+                  end: "10:00"
+                """
+            ),
+            "HH:MM",
+            id="time in words",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "10:00"
+                  minutes_per_hour: 0
+                """
+            ),
+            "value must be at least 1",
+            id="zero minutes per hour",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "10:00"
+                  minutes_per_hour: 61
+                """
+            ),
+            "value must be at most 60",
+            id="61 minutes per hour",
+        ),
+        pytest.param(
+            _schedule_with(
+                """
+                - start: "08:00"
+                  end: "10:00"
+                  days_of_week: FUNDAY
+                """
+            ),
+            "FUNDAY",
+            id="unknown day",
+        ),
+        pytest.param(
+            _schedule_with("[]"),
+            "length",
+            id="schedule without windows",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              time_id: clock_source
+              pumps:
+                - id: pump_a
+                  output: relay_a
+                  schedules:
+                    - name: Same
+                      windows:
+                        - start: "08:00"
+                          end: "09:00"
+                    - name: Same
+                      windows:
+                        - start: "10:00"
+                          end: "11:00"
+            """,
+            "used more than once",
+            id="duplicate schedule names",
+        ),
+        pytest.param(
+            PUMP_A
+            + """
+  heaters:
+    - id: heater
+      output: relay_d
+      temperature_sensor: temperature
+"""
+            + SENSORS,
+            "required key not provided @ data['pool_control']['heaters'][0]['requires']",
+            id="heater without a pump",
+        ),
+        pytest.param(
+            """
+            pool_control:
+              pumps:
+                - id: pump_a
+                  output: relay_a
+              heaters:
+                - id: heater
+                  output: relay_d
+                  requires: pump_a
+            """,
+            "required key not provided @ data['pool_control']['heaters'][0]['temperature_sensor']",
+            id="heater without a temperature sensor",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      heat_deadband: -1°F\n" + SENSORS,
+            "value must be at least 0",
+            id="negative deadband",
+        ),
+    ],
+)
+def test_hub_config_is_rejected(
+    errors: Callable[[str], list[str]], body: str, expected: str
+) -> None:
+    _assert_invalid(errors(body), expected)
+
+
+def _with_platform(platform: str) -> str:
+    """One pump, one heater, their sensors and the given platform entry.
+
+    An entry for a domain that SENSORS already uses joins that domain's list, as YAML
+    does not allow the key twice.
+    """
+    domain, _, entries = textwrap.dedent(platform).strip().partition(":\n")
+    sensors = SENSORS
+    if f"\n{domain}:\n" in sensors:
+        head, _, tail = sensors.partition(f"\n{domain}:\n")
+        this, separator, rest = tail.partition("\nsensor:\n")
+        sensors = f"{head}\n{domain}:\n{this}\n{entries}{separator}{rest}"
+        return PUMP_A + HEATER + sensors
+    return PUMP_A + HEATER + sensors + f"{domain}:\n{entries}\n"
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        pytest.param(
+            """
+            select:
+              - platform: pool_control
+                pump_id: pump_a
+                schedule:
+                  name: Schedule
+            """,
+            "has no schedules to select from",
+            id="schedule select for a pump without schedules",
+        ),
+        pytest.param(
+            """
+            select:
+              - platform: pool_control
+                pump_id: pump_a
+            """,
+            "Must contain at least one of",
+            id="select entry without entities",
+        ),
+        pytest.param(
+            """
+            select:
+              - platform: pool_control
+                mode:
+                  name: Mode
+            """,
+            "required key not provided @ data['select'][0]['pump_id']",
+            id="select without a pump",
+        ),
+        pytest.param(
+            """
+            binary_sensor:
+              - platform: pool_control
+                heater_id: heater
+                running:
+                  name: Running
+            """,
+            "Only a pump has a running sensor",
+            id="running sensor of a heater",
+        ),
+        pytest.param(
+            """
+            binary_sensor:
+              - platform: pool_control
+                pump_id: pump_a
+                heater_id: heater
+                problem:
+                  name: Problem
+            """,
+            "pump_id",
+            id="binary sensor of both a pump and a heater",
+        ),
+        pytest.param(
+            """
+            binary_sensor:
+              - platform: pool_control
+                problem:
+                  name: Problem
+            """,
+            "Must contain exactly one of",
+            id="binary sensor of nothing",
+        ),
+        pytest.param(
+            """
+            binary_sensor:
+              - platform: pool_control
+                pump_id: heater
+                problem:
+                  name: Problem
+            """,
+            "heater",
+            id="heater id given as a pump",
+        ),
+        pytest.param(
+            """
+            text_sensor:
+              - platform: pool_control
+                status:
+                  name: Status
+            """,
+            "Must contain exactly one of",
+            id="status of nothing",
+        ),
+        pytest.param(
+            """
+            switch:
+              - platform: pool_control
+                pump:
+                  name: Pump
+            """,
+            "pump_id is required for the pump switch",
+            id="pump switch without a pump",
+        ),
+        pytest.param(
+            """
+            switch:
+              - platform: pool_control
+                pump_id: pump_a
+                pump:
+                  name: Pump
+                  inverted: true
+            """,
+            "Inverted is not supported",
+            id="inverted pump switch",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: pool_control
+                reset_fault:
+                  name: Reset
+            """,
+            "pump_id is required for the fault reset button",
+            id="reset button without a pump",
+        ),
+        pytest.param(
+            """
+            sensor:
+              - platform: pool_control
+                pump_id: pump_a
+            """,
+            "Must contain at least one of",
+            id="sensor entry without entities",
+        ),
+        pytest.param(
+            """
+            sensor:
+              - platform: pool_control
+                pump_id: pump_a
+                circulating:
+                  - name: Circulating
+            """,
+            "required key not provided @ data['sensor'][2]['circulating'][0]['source_id']",
+            id="circulating sensor without a source",
+        ),
+        pytest.param(
+            """
+            climate:
+              - platform: pool_control
+                name: Heater
+            """,
+            "required key not provided @ data['climate'][0]['heater_id']",
+            id="climate without a heater",
+        ),
+        pytest.param(
+            """
+            climate:
+              - platform: pool_control
+                name: Heater
+                heater_id: pump_a
+            """,
+            "pump_a",
+            id="climate on a pump",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: template
+                name: Test
+                on_press:
+                  - pool_control.pump.set_mode:
+                      id: pump_a
+                      mode: sideways
+            """,
+            "Unknown value 'SIDEWAYS'",
+            id="set_mode to an unknown mode",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: template
+                name: Test
+                on_press:
+                  - pool_control.pump.run_for:
+                      id: pump_a
+            """,
+            "required key not provided @ data['button'][0]['on_press'][0]['pool_control.pump.run_for']['duration']",
+            id="run_for without a duration",
+        ),
+        pytest.param(
+            """
+            button:
+              - platform: template
+                name: Test
+                on_press:
+                  - pool_control.pump.reset_fault: heater
+            """,
+            "heater",
+            id="reset_fault on a heater",
+        ),
+    ],
+)
+def test_platform_config_is_rejected(
+    errors: Callable[[str], list[str]], platform: str, expected: str
+) -> None:
+    _assert_invalid(errors(_with_platform(platform)), expected)
+
+
+def test_circulating_sensor_takes_after_its_source(
+    tmp_path: Path, generate: Callable[[Path], str]
+) -> None:
+    """A circulating sensor shows its source's unit and class unless it sets its own."""
+    generate(HERE / "config" / "full.yaml")
+
+    sensors = {
+        str(conf["id"]): conf
+        for entry in CORE.config["sensor"]
+        if entry["platform"] == "pool_control"
+        for conf in entry.get("circulating", [])
+    }
+    pool_temperature = sensors["pool_temperature"]
+    assert pool_temperature["unit_of_measurement"] == "°C"
+    assert pool_temperature["device_class"] == "temperature"
+    assert pool_temperature["accuracy_decimals"] == 2
+    ph = next(conf for conf in sensors.values() if conf["name"] == "pH")
+    assert ph["icon"] == "mdi:ph"
+    # Its own setting wins over the source's
+    assert ph["accuracy_decimals"] == 1

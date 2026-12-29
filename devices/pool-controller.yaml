@@ -1,0 +1,434 @@
+# The pool controller: a Waveshare ESP32-S3-ETH-8DI-8RO running the pool_control
+# component. See docs/pool/pool_control-design.md and components/pool_control.
+#
+# Not yet run on hardware. Nothing but pool_control drives the relays, so the
+# heater cannot fire without the main pump proven running.
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [pool_control]
+
+substitutions:
+  device_id: pool-controller
+  device_name: Pool Controller
+  api_key: !secret pool_controller_key
+  esp32_variant: esp32s3
+  log_level: DEBUG
+
+packages:
+  device: !include ./packages/device_esp32_wifi.yaml
+
+esphome:
+  devices:
+    - id: main_pump_device
+      name: Pool Pump
+      relation: child
+    - id: cleaner_pump_device
+      name: Pool Cleaner
+      relation: child
+    - id: pool_device
+      name: Pool
+      relation: child
+    - id: heater_device
+      name: Pool Heater
+      relation: child
+  on_boot:
+    then:
+      # Start from the battery-backed clock so the time is right before the
+      # network is up, and stays right if it never comes up.
+      - pcf85063.read_time: rtc_time
+
+esp32:
+  flash_size: 16MB
+
+# The pool runs locally: losing Home Assistant or WiFi must not restart it.
+api:
+  reboot_timeout: 0s
+
+wifi:
+  reboot_timeout: 0s
+
+binary_sensor:
+  # Flow switches on the board's isolated digital inputs DI7 and DI8.
+  - platform: gpio
+    id: main_pump_flow
+    name: Flow
+    device_id: main_pump_device
+    icon: mdi:waves-arrow-right
+    entity_category: diagnostic
+    pin:
+      number: GPIO10
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 50ms
+  - platform: gpio
+    id: cleaner_pump_flow
+    name: Flow
+    device_id: cleaner_pump_device
+    icon: mdi:waves-arrow-right
+    entity_category: diagnostic
+    pin:
+      number: GPIO11
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 50ms
+  - platform: pool_control
+    pump_id: main_pump
+    running:
+      name: Running
+      device_id: main_pump_device
+    problem:
+      name: Problem
+      device_id: main_pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    running:
+      name: Running
+      device_id: cleaner_pump_device
+    problem:
+      name: Problem
+      device_id: cleaner_pump_device
+  - platform: pool_control
+    heater_id: heater
+    problem:
+      name: Problem
+      device_id: heater_device
+
+button:
+  - platform: template
+    name: Reset Energy Counters
+    icon: mdi:lightning-bolt
+    entity_category: diagnostic
+    on_press:
+      - pzem6l24.reset_energy:
+          id: pzem
+          phase: all
+  - platform: pool_control
+    pump_id: main_pump
+    reset_fault:
+      name: Reset Fault
+      device_id: main_pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    reset_fault:
+      name: Reset Fault
+      device_id: cleaner_pump_device
+
+climate:
+  - platform: pool_control
+    heater_id: heater
+    name: Heater
+    device_id: heater_device
+
+i2c:
+  # Onboard bus: relay expander (0x20) and RTC only.
+  - id: board_i2c
+    sda: GPIO42
+    scl: GPIO41
+    frequency: 100kHz
+  # Separate bus on the pin header for the EZO sensor board, so a fault on the
+  # sensor cable cannot disturb relay control. Needs external pull-ups to 3.3 V
+  # unless the EZO carrier board provides them.
+  - id: sensor_i2c
+    sda: GPIO1
+    scl: GPIO2
+    frequency: 100kHz
+
+modbus:
+  uart_id: modbus_uart
+
+# Relays 1 to 8 are expander pins 0 to 7. Each drives a contactor coil.
+output:
+  - platform: gpio
+    id: main_pump_relay
+    pin:
+      pca9554: relay_expander
+      number: 0
+      mode: OUTPUT
+  - platform: gpio
+    id: cleaner_pump_relay
+    pin:
+      pca9554: relay_expander
+      number: 1
+      mode: OUTPUT
+  - platform: gpio
+    id: heater_relay
+    pin:
+      pca9554: relay_expander
+      number: 7
+      mode: OUTPUT
+
+pca9554:
+  - id: relay_expander
+    i2c_id: board_i2c
+    address: 0x20
+
+pool_control:
+  time_id: time_source
+  on_fault:
+    - logger.log:
+        level: ERROR
+        format: "%s stopped by a fault: %s"
+        args: [device, reason]
+  pumps:
+    - id: main_pump
+      output: main_pump_relay
+      flow_sensor: main_pump_flow
+      current_sensor: main_pump_current
+      # The manual switch at the pump is turned off to fill the chlorinator,
+      # so a pump that is on but not running is only a warning.
+      not_running_action: warn
+      schedules:
+        - name: Normal
+          windows:
+            - start: "04:00"
+              end: "06:00"
+
+            - start: "06:00"
+              end: "18:00"
+              minutes_per_hour: 40
+              days_of_week: MON-FRI
+            - start: "21:00"
+              end: "22:00"
+              days_of_week: MON-FRI
+
+            - start: "06:00"
+              end: "22:00"
+              minutes_per_hour: 40
+              days_of_week: SAT,SUN
+        - name: Always Except Peak
+          windows:
+            - start: "00:00"
+              end: "18:00"
+              days_of_week: MON-FRI
+            - start: "21:00"
+              end: "24:00"
+              days_of_week: MON-FRI
+
+            - start: "00:00"
+              end: "24:00"
+              days_of_week: SAT,SUN
+    - id: cleaner_pump
+      output: cleaner_pump_relay
+      requires: main_pump
+      flow_sensor: cleaner_pump_flow
+      current_sensor: cleaner_pump_current
+      not_running_action: warn
+      schedules:
+        - name: Normal
+          windows:
+            - start: "04:00"
+              end: "05:00"
+        - name: Double Time
+          windows:
+            - start: "04:00"
+              end: "06:00"
+  heaters:
+    - id: heater
+      output: heater_relay
+      requires: main_pump
+      # The probe is in the pipe ahead of the heater, so it only reads the pool
+      # once the main pump has run for the settle time.
+      temperature_sensor: water_temp
+      settle_time: 60s
+      cooldown_time: 10min
+
+select:
+  - platform: pool_control
+    pump_id: main_pump
+    mode:
+      name: Mode
+      device_id: main_pump_device
+      entity_category: config
+    schedule:
+      name: Schedule
+      device_id: main_pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    mode:
+      name: Mode
+      device_id: cleaner_pump_device
+      entity_category: config
+    schedule:
+      name: Schedule
+      device_id: cleaner_pump_device
+
+sensor:
+  # The three water probes sit in the plumbing, so they only read the pool while
+  # the main pump moves water past them. These raw readings are internal; the
+  # circulating sensors below publish them only then, and hold the last value
+  # otherwise.
+  - platform: ezo
+    i2c_id: sensor_i2c
+    id: orp_raw
+    icon: mdi:flash-triangle-outline
+    address: 98
+    device_class: voltage
+    accuracy_decimals: 0
+    unit_of_measurement: "mV"
+    update_interval: 10s
+  - platform: ezo
+    i2c_id: sensor_i2c
+    id: ph_raw
+    icon: mdi:ph
+    address: 99
+    device_class: ph
+    accuracy_decimals: 2
+    update_interval: 10s
+  # Measured before the heater.
+  - platform: ezo
+    i2c_id: sensor_i2c
+    id: water_temp
+    icon: mdi:pool-thermometer
+    address: 101
+    accuracy_decimals: 2
+    device_class: temperature
+    unit_of_measurement: "°C"
+    update_interval: 10s
+  - platform: ezo
+    i2c_id: sensor_i2c
+    id: return_temp
+    name: Return Temperature
+    device_id: heater_device
+    icon: mdi:water-thermometer
+    entity_category: diagnostic
+    address: 102
+    accuracy_decimals: 2
+    device_class: temperature
+    unit_of_measurement: "°C"
+    update_interval: 10s
+  # Phase A is the supply, B the main pump, C the cleaner pump.
+  - platform: pzem6l24
+    id: pzem
+    address: 0x01
+    update_interval: 2s
+    voltage_a:
+      id: supply_voltage
+      name: Supply Voltage
+      entity_category: diagnostic
+    voltage_b:
+      id: main_pump_voltage
+      name: Voltage
+      device_id: main_pump_device
+      entity_category: diagnostic
+    voltage_c:
+      id: cleaner_pump_voltage
+      name: Voltage
+      device_id: cleaner_pump_device
+      entity_category: diagnostic
+    current_b:
+      id: main_pump_current
+      name: Current
+      device_id: main_pump_device
+      entity_category: diagnostic
+    current_c:
+      id: cleaner_pump_current
+      name: Current
+      device_id: cleaner_pump_device
+      entity_category: diagnostic
+    power_factor_b:
+      id: main_pump_power_factor
+      name: Power Factor
+      device_id: main_pump_device
+      entity_category: diagnostic
+    power_factor_c:
+      id: cleaner_pump_power_factor
+      name: Power Factor
+      device_id: cleaner_pump_device
+      entity_category: diagnostic
+    active_power_b:
+      id: main_pump_power
+      name: Power
+      device_id: main_pump_device
+    active_power_c:
+      id: cleaner_pump_power
+      name: Power
+      device_id: cleaner_pump_device
+    active_energy_b:
+      id: main_pump_energy
+      name: Energy
+      device_id: main_pump_device
+    active_energy_c:
+      id: cleaner_pump_energy
+      name: Energy
+      device_id: cleaner_pump_device
+  - platform: internal_temperature
+    name: Controller Temperature
+    entity_category: diagnostic
+  - platform: pool_control
+    pump_id: main_pump
+    runtime_today:
+      name: Runtime Today
+      device_id: main_pump_device
+    circulating:
+      - id: orp
+        name: ORP
+        device_id: pool_device
+        source_id: orp_raw
+      - id: ph
+        name: pH
+        device_id: pool_device
+        source_id: ph_raw
+      - id: pool_temp
+        name: Temperature
+        device_id: pool_device
+        source_id: water_temp
+  - platform: pool_control
+    pump_id: cleaner_pump
+    runtime_today:
+      name: Runtime Today
+      device_id: cleaner_pump_device
+
+switch:
+  - platform: pool_control
+    pump_id: main_pump
+    pump:
+      name: Pump
+      device_id: main_pump_device
+    service_mode:
+      name: Service Mode
+  - platform: pool_control
+    pump_id: cleaner_pump
+    pump:
+      name: Pump
+      device_id: cleaner_pump_device
+      icon: mdi:robot-vacuum
+
+text_sensor:
+  - platform: pool_control
+    pump_id: main_pump
+    status:
+      name: Status
+      device_id: main_pump_device
+  - platform: pool_control
+    pump_id: cleaner_pump
+    status:
+      name: Status
+      device_id: cleaner_pump_device
+  - platform: pool_control
+    heater_id: heater
+    status:
+      name: Status
+      device_id: heater_device
+
+time:
+  - id: !extend time_source
+    on_time_sync:
+      then:
+        - pcf85063.write_time:
+            id: rtc_time
+  - platform: pcf85063
+    id: rtc_time
+    i2c_id: board_i2c
+    update_interval: never
+
+# Isolated RS485 port, used for the PZEM-6L24 power meter.
+uart:
+  id: modbus_uart
+  tx_pin: GPIO17
+  rx_pin: GPIO18
+  baud_rate: 9600

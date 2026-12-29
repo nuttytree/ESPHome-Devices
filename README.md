@@ -28,6 +28,9 @@ You will notice that throughout the various folders I have secrets.yaml files. T
 ## Custom Components
 I have been working on updating most of my custom code into components that can easily be pulled directly from GitHub into your device configuration using the [external components](https://esphome.io/components/external_components.html) component. I have run into frequent issues with changes in ESPHome breaking my components so I am now tagging my repo with the version of ESPHome it is compatible with. I generally upgrade pretty quickly so as soon as I have confirmed things are working and/or made the neccessary changes I will add a tag for the new version of ESPHome. While I primarily design these components for my own personal use cases I hope that at least some of them are useful for others. If you are using one of my components and have an enhancement/feature you would like to see feel free to add an issue and I will see what I can do to get it added.
 
+### Pool Control
+The successor to Pool Controller, not yet run on hardware. Runs any number of pumps and heaters with schedules, start/stop ordering between them, flow- and current-based fault detection, interlocks, and a service mode, and works with as little as one pump on one relay. Its control logic is unit tested on the desktop. Details: [components/pool_control/README.md](./components/pool_control/README.md).
+
 ### Pool Controller
 Schedule-based control for a pool's primary circulation pump, an auxiliary cleaner pump, and an optional heater, with current-sensed anomaly detection. Runs on the ESP32-S3 in my [Pool](./docs/pool/README.md) controller. Details: [components/pool_controller/README.md](./components/pool_controller/README.md).
 
