@@ -1,0 +1,66 @@
+---
+# Every option and entity of bed_sensor, on the ESP8266 the real device uses. bed_sensor
+# needs an ADC sensor, which the host platform does not have.
+esphome:
+  name: bed-sensor-full
+
+esp8266:
+  board: nodemcuv2
+
+external_components:
+  - source:
+      type: local
+      path: ../../../../components
+    components: [bed_sensor]
+
+logger:
+
+output:
+  - platform: gpio
+    id: alice_out
+    pin: GPIO4
+  - platform: gpio
+    id: bob_out
+    pin: GPIO5
+
+sensor:
+  - platform: adc
+    id: bed_adc
+    pin: A0
+    raw: true
+    update_interval: never
+
+  - platform: bed_sensor
+    side_one_value:
+      name: "Alice Value"
+    side_two_value:
+      name: "Bob Value"
+    count:
+      name: "Count"
+
+binary_sensor:
+  - platform: bed_sensor
+    bed_sensor_id: bed
+    side_one:
+      name: "Alice in Bed"
+    side_two:
+      name: "Bob in Bed"
+    someone:
+      name: "Someone in Bed"
+
+text_sensor:
+  - platform: bed_sensor
+    status:
+      name: "Status"
+
+bed_sensor:
+  id: bed
+  adc_sensor: bed_adc
+  update_interval: 5s
+  someone_status_name: "Somebody"
+  side_one:
+    status_name: "Alice"
+    output: alice_out
+  side_two:
+    status_name: "Bob"
+    output: bob_out
