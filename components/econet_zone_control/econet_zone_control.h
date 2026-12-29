@@ -5,6 +5,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/econet/econet.h"
+#include "zone_core.h"
 #ifdef USE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
@@ -14,11 +15,6 @@ namespace esphome::econet_zone_control {
 struct ModeEntry {
   uint8_t id;
   climate::ClimateMode mode;
-};
-
-struct FanModeEntry {
-  float minimum_temperature_delta;
-  uint8_t id;
 };
 
 class EcoNetZoneControl;
@@ -98,11 +94,7 @@ class EcoNetZoneControl final : public climate::Climate, public Component, publi
   const char *current_humidity_id_{nullptr};
   const char *operating_mode_id_{nullptr};
   const char *mode_id_{nullptr};
-  const EconetZone *locked_min_zone_{nullptr};
-  const EconetZone *locked_max_zone_{nullptr};
-  uint64_t zone_lock_until_{0};
-  uint8_t last_fan_mode_{0xFF};      ///< Last spread_mode written; 0xFF = never written.
-  uint64_t fan_mode_lock_until_{0};  ///< Do not change spread_mode before this millis_64() timestamp.
+  FanLocks fan_locks_;  ///< Locked zones (as indexes into zones_) and fan mode debounce.
 };
 
 }  // namespace esphome::econet_zone_control
