@@ -166,8 +166,9 @@ TEST_F(SystemTest, PumpOutlastsTheHeaterByTheCooldownOnEveryOrderlyStop) {
       heater_stops++;
       heater_stopped_at = this->now;
     }
-    if (pump_was_on && !this->main.relay() && heater_stops > 0)
+    if (pump_was_on && !this->main.relay() && heater_stops > 0) {
       ASSERT_GE(this->now - heater_stopped_at, 600000U) << "at second " << second;
+    }
     heater_was_on = this->heater.relay();
     pump_was_on = this->main.relay();
   }

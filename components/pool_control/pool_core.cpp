@@ -279,25 +279,22 @@ void PumpCore::decide_(uint64_t now) {
   this->active_ = false;
   if (this->hard_) {
     status = this->hard_status_;
-  } else if (this->relay_ && !up_running) {
-    // The upstream pump stopped running underneath this one
+  } else if ((this->relay_ && !up_running) || (this->wants_ && !this->soft_ && !up_active)) {
+    // The upstream pump stopped running underneath this one, or is not allowed to start
     status = Status::WAITING_FOR_PUMP;
-  } else if (this->wants_ && !this->soft_ && up_active) {
+  } else if (this->wants_ && !this->soft_) {
     this->active_ = true;
     status = this->running_status_();
-    if (this->relay_) {
-      target = true;
-    } else if (!up_ready) {
+    // A pump that is already on stays on; one that is off must wait its turn
+    if (!this->relay_ && !up_ready) {
       status = Status::WAITING_FOR_PUMP;
-    } else if (this->relay_age_(now) < this->min_off_ms_) {
+    } else if (!this->relay_ && this->relay_age_(now) < this->min_off_ms_) {
       status = Status::MINIMUM_OFF_TIME;
     } else {
       target = true;
     }
   } else if (this->soft_) {
     status = this->mode_ == PumpMode::OFF ? Status::OFF : Status::MANUAL_OFF;
-  } else if (this->wants_) {
-    status = Status::WAITING_FOR_PUMP;
   } else {
     const bool needs_clock = this->mode_ == PumpMode::AUTO && this->schedule_count_ > 0 && !this->clock_valid_;
     status = needs_clock ? Status::CLOCK_NOT_SET : Status::IDLE;
@@ -500,24 +497,25 @@ void HeaterCore::gather_(uint64_t now, bool service, bool booting) {
 /// Second pass, after every pump: decide the relay.
 void HeaterCore::decide_(uint64_t now) {
   const PumpCore *up = this->upstream_;
+  // The pump must be running because something asked for it, not merely finishing a run-on.
+  const bool pump_ok = up != nullptr && up->active_ && up->running_;
+  const bool settled = pump_ok && this->pump_settled_(now);
+  const bool no_temperature = this->problem_ == Problem::NO_TEMPERATURE;
+  // A heater that calls for the pump itself is not waiting for it when it wants no heat.
+  const bool idle_without_pump = this->start_pump_ && !this->calling_ && !this->relay_;
   bool target = false;
   Status status;
   if (this->hard_) {
     status = this->hard_status_;
   } else if (!this->heat_) {
     status = Status::OFF;
-  } else if (this->start_pump_ && this->problem_ == Problem::NO_TEMPERATURE) {
+  } else if (no_temperature && (this->start_pump_ || settled)) {
+    // Without start_pump a missing reading is expected until the pump has settled
     status = Status::WARNING_NO_TEMPERATURE;
-  } else if (this->start_pump_ && !this->calling_ && !this->relay_) {
-    // A heater that calls for the pump itself is not waiting for it when it wants no heat.
-    status = Status::IDLE;
-  } else if (up == nullptr || !up->active_ || !up->running_) {
-    // The pump must be running because something asked for it, not merely finishing a run-on.
+  } else if (!idle_without_pump && !pump_ok) {
     status = Status::WAITING_FOR_PUMP;
-  } else if (!this->pump_settled_(now)) {
+  } else if (!idle_without_pump && !settled) {
     status = Status::WAITING_FOR_TEMPERATURE;
-  } else if (this->problem_ == Problem::NO_TEMPERATURE) {
-    status = Status::WARNING_NO_TEMPERATURE;
   } else if (this->calling_) {
     if (this->relay_ || this->relay_age_(now) >= this->min_off_ms_) {
       target = true;
