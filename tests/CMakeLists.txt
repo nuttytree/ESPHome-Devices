@@ -38,6 +38,39 @@ target_compile_options(pool_control_tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(pool_control_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(pool_control_tests DISCOVERY_MODE PRE_TEST)
 
+# bed_sensor
+file(GLOB BED_SENSOR_TESTS CONFIGURE_DEPENDS components/bed_sensor/*.cpp)
+add_executable(bed_sensor_tests
+  ${COMPONENTS_DIR}/bed_sensor/bed_core.cpp
+  ${BED_SENSOR_TESTS}
+)
+target_include_directories(bed_sensor_tests PRIVATE ${COMPONENTS_DIR}/bed_sensor)
+target_compile_options(bed_sensor_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(bed_sensor_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(bed_sensor_tests DISCOVERY_MODE PRE_TEST)
+
+# econet_zone_control: the decision logic in zone_core.cpp
+file(GLOB ECONET_ZONE_CONTROL_TESTS CONFIGURE_DEPENDS components/econet_zone_control/*.cpp)
+add_executable(econet_zone_control_tests
+  ${COMPONENTS_DIR}/econet_zone_control/zone_core.cpp
+  ${ECONET_ZONE_CONTROL_TESTS}
+)
+target_include_directories(econet_zone_control_tests PRIVATE ${COMPONENTS_DIR}/econet_zone_control)
+target_compile_options(econet_zone_control_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(econet_zone_control_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(econet_zone_control_tests DISCOVERY_MODE PRE_TEST)
+
+# power_cycle_pool_light
+file(GLOB POWER_CYCLE_POOL_LIGHT_TESTS CONFIGURE_DEPENDS components/power_cycle_pool_light/*.cpp)
+add_executable(power_cycle_pool_light_tests
+  ${COMPONENTS_DIR}/power_cycle_pool_light/power_cycle_core.cpp
+  ${POWER_CYCLE_POOL_LIGHT_TESTS}
+)
+target_include_directories(power_cycle_pool_light_tests PRIVATE ${COMPONENTS_DIR}/power_cycle_pool_light)
+target_compile_options(power_cycle_pool_light_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(power_cycle_pool_light_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(power_cycle_pool_light_tests DISCOVERY_MODE PRE_TEST)
+
 # high_temp_water_heater
 file(GLOB HIGH_TEMP_WATER_HEATER_TESTS CONFIGURE_DEPENDS components/high_temp_water_heater/*.cpp)
 add_executable(high_temp_water_heater_tests

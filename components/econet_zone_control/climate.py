@@ -51,6 +51,8 @@ def validate_zones(value: list[ConfigType]) -> list[ConfigType]:
     return value
 
 
+MAX_ECONET_ADDRESS = 0xFFFFFF
+
 FAN_MODE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_FAN_MODE): cv.uint8_t,
@@ -63,7 +65,8 @@ FAN_MODE_SCHEMA = cv.Schema(
 ZONE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_REQUEST_MOD): econet_request_mod,
-        cv.Required(CONF_SRC_ADDRESS): cv.uint32_t,
+        # Econet addresses are 3 bytes on the wire, as econet's own validation enforces
+        cv.Required(CONF_SRC_ADDRESS): cv.int_range(min=0, max=MAX_ECONET_ADDRESS),
         cv.Optional(CONF_IS_PRIMARY, default=False): cv.boolean,
     }
 )
