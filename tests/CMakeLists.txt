@@ -59,3 +59,14 @@ target_include_directories(econet_zone_control_tests PRIVATE ${COMPONENTS_DIR}/e
 target_compile_options(econet_zone_control_tests PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(econet_zone_control_tests PRIVATE GTest::gtest_main)
 gtest_discover_tests(econet_zone_control_tests DISCOVERY_MODE PRE_TEST)
+
+# power_cycle_pool_light
+file(GLOB POWER_CYCLE_POOL_LIGHT_TESTS CONFIGURE_DEPENDS components/power_cycle_pool_light/*.cpp)
+add_executable(power_cycle_pool_light_tests
+  ${COMPONENTS_DIR}/power_cycle_pool_light/power_cycle_core.cpp
+  ${POWER_CYCLE_POOL_LIGHT_TESTS}
+)
+target_include_directories(power_cycle_pool_light_tests PRIVATE ${COMPONENTS_DIR}/power_cycle_pool_light)
+target_compile_options(power_cycle_pool_light_tests PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(power_cycle_pool_light_tests PRIVATE GTest::gtest_main)
+gtest_discover_tests(power_cycle_pool_light_tests DISCOVERY_MODE PRE_TEST)
