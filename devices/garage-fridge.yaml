@@ -47,12 +47,14 @@ climate:
       min_temperature: 32°F
       max_temperature: 38°F
       temperature_step: .1
+    # From the 2026-12 autotune "Ziegler-Nichols PI" rule (Ku ~1.17, Pu ~4.25h).
+    # kd is left at 0: the Inkbird's 0.01°C steps make any derivative term spike.
     control_parameters:
-      kp: 1.0
-      ki: 0.006
-      kd: 3
+      kp: 0.52565
+      ki: 0.0000412
+      kd: 0
       min_integral: 0.0
-      max_integral: 0.5
+      max_integral: 1.0
 
 button:
   - platform: template
