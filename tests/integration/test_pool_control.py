@@ -417,6 +417,9 @@ def test_heater_that_does_not_heat_faults_and_heat_mode_off_clears_it(pool) -> N
 
 def test_return_temperature_that_stops_arriving_faults_the_heater(pool) -> None:
     start_heating(pool)
+    # The last reading before the silence must be one of the firing heater, or the heater
+    # is stopped for not heating before the sensor counts as lost
+    pool.sleep(2 * TICK)
 
     pool.turn_on("Sim Return Temperature Silent")
     silent = time.monotonic()
