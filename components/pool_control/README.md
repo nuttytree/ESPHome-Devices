@@ -209,7 +209,7 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
     mode: AUTO          # OFF, AUTO or ON
 - pool_control.pump.run_for:
     id: cleaner_pump
-    duration: 2h        # run now, whatever the schedule says
+    duration: 2h        # run for this long, whatever the schedule says
 - pool_control.pump.reset_fault: main_pump
 - pool_control.heater.reset_fault: heater
 - pool_control.stop_all:
@@ -224,6 +224,8 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
     condition:
       pool_control.heater.has_fault: heater
 ```
+
+`run_for` works on a pump in Auto mode. The duration counts from when the relay turns on, so waiting for the upstream pump's lead time or for the minimum off-time does not shorten the run. A run that cannot start within its own duration, for example because the upstream pump is off, is dropped. Once started, the time keeps counting if a fault, an interlock or service mode stops the pump.
 
 The reasons passed to `on_fault` and `on_warning` are `no_flow`, `no_current`, `sensor_lost`, `unexpected_flow`, `unexpected_current`, `no_temperature`, `high_return_temperature`, `max_heating_time`, `not_heating` and `relay_mismatch`.
 

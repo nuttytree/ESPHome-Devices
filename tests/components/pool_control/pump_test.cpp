@@ -235,11 +235,77 @@ TEST_F(PumpTest, TimedRunRunsForItsDuration) {
   this->run(1);
   EXPECT_TRUE(this->pump.relay());
   EXPECT_EQ(this->pump.status(), Status::RUNNING_TIMED);
-  this->run(598);
+  // The relay turned on a second after the command, and the time counts from there
+  this->run(599);
   EXPECT_TRUE(this->pump.relay());
   this->run(1);
   EXPECT_FALSE(this->pump.relay());
   EXPECT_EQ(this->pump.status(), Status::IDLE);
+}
+
+TEST_F(PumpTest, TimedRunCountsFromTheRelayAfterTheMinimumOffTime) {
+  this->pump.set_min_off_time(30000);
+  this->pump.set_mode(PumpMode::ON);
+  this->tick();
+  this->run(40);
+  this->pump.set_mode(PumpMode::AUTO);
+  this->run(1);
+  ASSERT_FALSE(this->pump.relay());
+  this->pump.run_for(60000, this->now);
+  this->run(29);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::MINIMUM_OFF_TIME);
+  this->run(1);
+  ASSERT_TRUE(this->pump.relay());
+  this->run(59);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::RUNNING_TIMED);
+  this->run(1);
+  EXPECT_FALSE(this->pump.relay());
+}
+
+TEST_F(PumpTest, TimedRunOnARunningPumpCountsFromTheCommand) {
+  this->schedule_one_to_two();
+  this->set_time(MONDAY, 13, 59);
+  this->tick();
+  this->run(30);
+  ASSERT_TRUE(this->pump.relay());
+  this->pump.run_for(120000, this->now);
+  // The schedule ends 30 s after the command; the timed run carries on to 120 s
+  this->run(119);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::RUNNING_TIMED);
+  this->run(1);
+  EXPECT_FALSE(this->pump.relay());
+}
+
+TEST_F(PumpTest, ASecondTimedRunStartsTheTimeAgain) {
+  this->tick();
+  this->pump.run_for(60000, this->now);
+  this->run(31);
+  this->pump.run_for(60000, this->now);
+  this->run(59);
+  EXPECT_TRUE(this->pump.relay());
+  this->run(1);
+  EXPECT_FALSE(this->pump.relay());
+}
+
+TEST_F(PumpTest, TimedRunKeepsCountingThroughAnInterlock) {
+  this->tick();
+  this->pump.run_for(60000, this->now);
+  this->run(1);
+  ASSERT_TRUE(this->pump.relay());
+  this->pump.set_interlock(true);
+  this->run(20);
+  EXPECT_FALSE(this->pump.relay());
+  this->pump.set_interlock(false);
+  this->run(1);
+  EXPECT_TRUE(this->pump.relay());
+  // 21 s of the 60 s went by while the pump was held off
+  this->run(38);
+  EXPECT_TRUE(this->pump.relay());
+  this->run(1);
+  EXPECT_FALSE(this->pump.relay());
 }
 
 TEST_F(PumpTest, TimedRunIsIgnoredInModeOff) {

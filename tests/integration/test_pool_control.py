@@ -224,13 +224,17 @@ def test_set_mode_action_shows_in_the_select(pool) -> None:
     pool.wait_for_all({"Main Mode": "On", "Main Status": "Running (manual)"})
 
 
-def test_run_for_action_runs_the_pump_for_a_while(pool) -> None:
+def test_run_for_action_runs_the_pump_for_its_duration(pool) -> None:
     wait_until_all_off(pool)
 
     pool.press("Action Cleaner Run For")
     pool.wait_for_all({"Cleaner Relay": True, "Cleaner Status": "Running (timed)"})
     pool.wait_for_all({"Cleaner Relay": False, "Cleaner Status": "Idle"})
     pool.wait_for("Main Relay", False)
+    # The 6 s count from the relay, not from the command 3 s earlier (a tick and the
+    # 2 s wait for the main pump)
+    ran_for = pool.when("Cleaner Relay", False) - pool.when("Cleaner Relay", True)
+    assert 5.5 < ran_for < 7.5
     # Timed running is not a mode
     assert pool.state("Cleaner Mode") == "Auto"
 
