@@ -284,8 +284,16 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "pool_temperature->set_pump(main_pump)" in main
     assert "pool_temperature->set_source(water_temperature)" in main
     assert "pool_temperature->set_settle_time(60000)" in main
-    assert "set_source(ph_raw)" in main
-    assert "set_settle_time(300000)" in main
+    assert "pool_ph->set_source(ph_raw)" in main
+    assert "pool_ph->set_settle_time(300000)" in main
+
+    # Estimated free chlorine
+    assert "free_chlorine->set_orp_sensor(pool_orp)" in main
+    assert "free_chlorine->set_ph_sensor(pool_ph)" in main
+    assert "free_chlorine->set_temperature_sensor(pool_temperature)" in main
+    assert "free_chlorine->set_cyanuric_acid(40.0f)" in main
+    assert "free_chlorine->set_reference_orp(690.0f)" in main
+    assert "free_chlorine->set_slope(75.0f)" in main
 
     # Climate
     assert "set_parent(pool_heater)" in main
@@ -986,6 +994,18 @@ def test_hub_config_is_rejected(
     _assert_invalid(errors(body), expected)
 
 
+# The two sensors every chlorine estimate needs. Any sensor will do for validation.
+CHLORINE_SOURCES = "orp_sensor: current_a\nph_sensor: temperature"
+
+
+def _chlorine(options: str) -> str:
+    """A sensor platform entry with a chlorine estimate that has the given options."""
+    entry = "sensor:\n  - platform: pool_control\n    estimated_free_chlorine:\n"
+    return entry + textwrap.indent(
+        f"name: Estimated Free Chlorine\n{options}", "      "
+    )
+
+
 def _with_platform(platform: str) -> str:
     """One pump, one heater, their sensors and the given platform entry.
 
@@ -1166,6 +1186,95 @@ def _with_platform(platform: str) -> str:
         ),
         pytest.param(
             """
+            sensor:
+              - platform: pool_control
+                runtime_today:
+                  name: Runtime Today
+            """,
+            "pump_id is required for runtime_today",
+            id="runtime sensor without a pump",
+        ),
+        pytest.param(
+            """
+            sensor:
+              - platform: pool_control
+                circulating:
+                  - name: Circulating
+                    source_id: temperature
+            """,
+            "pump_id is required for circulating",
+            id="circulating sensor without a pump",
+        ),
+        pytest.param(
+            """
+            sensor:
+              - platform: pool_control
+                estimated_free_chlorine:
+                  name: Estimated Free Chlorine
+                  ph_sensor: temperature
+            """,
+            "required key not provided @ data['sensor'][3]['estimated_free_chlorine']['orp_sensor']",
+            id="chlorine estimate without an ORP sensor",
+        ),
+        pytest.param(
+            """
+            sensor:
+              - platform: pool_control
+                estimated_free_chlorine:
+                  name: Estimated Free Chlorine
+                  orp_sensor: temperature
+            """,
+            "required key not provided @ data['sensor'][3]['estimated_free_chlorine']['ph_sensor']",
+            id="chlorine estimate without a pH sensor",
+        ),
+        pytest.param(
+            _chlorine("orp_sensor: flow_a\nph_sensor: temperature"),
+            "flow_a",
+            id="chlorine estimate from a binary sensor",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\ncyanuric_acid: -5"),
+            "value must be at least 0",
+            id="negative cyanuric acid",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\ncyanuric_acid: 400ppm"),
+            "value must be at most 300",
+            id="too much cyanuric acid",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\ncyanuric_acid: 30%"),
+            "Expected cyanuric acid with unit",
+            id="cyanuric acid in the wrong unit",
+        ),
+        pytest.param(
+            # 0.7 V, written as volts
+            _chlorine(CHLORINE_SOURCES + "\nreference_orp: 0.7"),
+            "value must be at least 300",
+            id="reference ORP in volts",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\nreference_orp: 1200mV"),
+            "value must be at most 1000",
+            id="reference ORP too high",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\nslope: 0"),
+            "value must be at least 20",
+            id="no slope",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\nslope: -80mV"),
+            "value must be at least 20",
+            id="negative slope",
+        ),
+        pytest.param(
+            _chlorine(CHLORINE_SOURCES + "\nslope: 500"),
+            "value must be at most 200",
+            id="slope too steep",
+        ),
+        pytest.param(
+            """
             climate:
               - platform: pool_control
                 name: Heater
@@ -1247,3 +1356,58 @@ def test_circulating_sensor_takes_after_its_source(
     assert ph["icon"] == "mdi:ph"
     # Its own setting wins over the source's
     assert ph["accuracy_decimals"] == 1
+
+
+def test_chlorine_estimate_defaults(generate_body: Callable[[str], str]) -> None:
+    """With only its two sensors: no stabilizer, the nominal probe and no pump."""
+    main = generate_body(_with_platform(_chlorine("id: chlorine\n" + CHLORINE_SOURCES)))
+
+    assert "chlorine->set_orp_sensor(current_a)" in main
+    assert "chlorine->set_ph_sensor(temperature)" in main
+    # Without a temperature sensor the estimate assumes 25 °C
+    assert "chlorine->set_temperature_sensor" not in main
+    assert "chlorine->set_cyanuric_acid(0.0f)" in main
+    assert "chlorine->set_reference_orp(700.0f)" in main
+    assert "chlorine->set_slope(80.0f)" in main
+    # It is not a control input: no pump, heater or hub is handed the estimate
+    assert not re.search(r"->\w+\(chlorine\b", main)
+
+    conf = next(
+        entry["estimated_free_chlorine"]
+        for entry in CORE.config["sensor"]
+        if "estimated_free_chlorine" in entry
+    )
+    assert conf["unit_of_measurement"] == "ppm"
+    assert conf["accuracy_decimals"] == 1
+    assert conf["state_class"] == "measurement"
+
+
+def test_chlorine_estimate_takes_plain_numbers_and_units(
+    generate_body: Callable[[str], str],
+) -> None:
+    options = (
+        "id: chlorine\n"
+        + CHLORINE_SOURCES
+        + "\ntemperature_sensor: return_temperature"
+        + "\ncyanuric_acid: 35\nreference_orp: 655.5 mV\nslope: 62.5"
+    )
+    main = generate_body(_with_platform(_chlorine(options)))
+
+    assert "chlorine->set_temperature_sensor(return_temperature)" in main
+    assert "chlorine->set_cyanuric_acid(35.0f)" in main
+    assert "chlorine->set_reference_orp(655.5f)" in main
+    assert "chlorine->set_slope(62.5f)" in main
+
+
+def test_chlorine_estimate_shares_an_entry_with_a_pump(
+    generate_body: Callable[[str], str],
+) -> None:
+    """The estimate can sit in the entry that has the pump's own sensors."""
+    platform = (
+        _chlorine("id: chlorine\n" + CHLORINE_SOURCES)
+        + "\n    pump_id: pump_a\n    runtime_today:\n      name: Runtime Today\n"
+    )
+    main = generate_body(_with_platform(platform))
+
+    assert "pump_a->set_runtime_today_sensor(" in main
+    assert "chlorine->set_orp_sensor(current_a)" in main
