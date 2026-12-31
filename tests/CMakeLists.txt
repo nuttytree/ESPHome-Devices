@@ -49,7 +49,7 @@ function(add_component_tests component)
   gtest_discover_tests(${component}_tests DISCOVERY_MODE PRE_TEST)
 endfunction()
 
-add_component_tests(pool_control pool_core.cpp)
+add_component_tests(pool_control pool_core.cpp sensor/chlorine_core.cpp)
 add_component_tests(bed_sensor bed_core.cpp)
 # The decision logic in zone_core.cpp
 add_component_tests(econet_zone_control zone_core.cpp)

@@ -109,8 +109,17 @@ sensor:
     runtime_today:
       name: Runtime Today
     circulating:
-      - name: pH
+      - id: pool_ph
+        name: pH
         source_id: ph_raw
+      - id: pool_orp
+        name: ORP
+        source_id: orp_raw
+    estimated_free_chlorine:
+      name: Estimated Free Chlorine
+      orp_sensor: pool_orp
+      ph_sensor: pool_ph
+      cyanuric_acid: 40ppm
 
 climate:
   - platform: pool_control
@@ -198,9 +207,43 @@ Every entity takes the usual entity options, including `device_id`.
 | `button` | | `stop_all` | Opens every relay now and sets every pump and heater to off. |
 | `sensor` | `pump_id` | `runtime_today` | Hours the pump has run since midnight. |
 | `sensor` | `pump_id` | `circulating` | A list of sensors, see below. |
+| `sensor` | | `estimated_free_chlorine` | A rough estimate of free chlorine from ORP and pH, see below. |
 | `climate` | `heater_id` | | The heater's thermostat. `default_target_temperature` (default `80°F`) applies until a target is set. |
 
 A **circulating** sensor republishes another sensor (`source_id`) only while the pump has been running for `settle_time` (default `60s`), and keeps its last value otherwise. Use it for probes in the plumbing, such as pH, ORP and temperature, which read standing water when the pump is off. It takes its unit, icon, device class and decimals from the source.
+
+### Estimated free chlorine
+`estimated_free_chlorine` is a sensor that works out roughly how much free chlorine (in ppm) the ORP and pH readings stand for. **It is an estimate, and a rough one.** It depends on the stabilizer level you enter, it has to be calibrated against test kit readings, and before that it can be wrong several times over. It does not replace testing the water. Nothing in this component uses it to control anything, and it should not be used that way in an automation either.
+
+- **orp_sensor** (Required, ID): The ORP sensor, in mV.
+- **ph_sensor** (Required, ID): The pH sensor.
+- **temperature_sensor** (Optional, ID): The water temperature, in °C. Without it the water is taken to be at 25 °C. It is a small correction.
+- **cyanuric_acid** (Optional, ppm, default `0ppm`): The stabilizer (cyanuric acid) level from a test kit, up to `300ppm`. It cannot be measured by the device, and the estimate is nearly proportional to it, so enter it and keep it up to date.
+- **reference_orp** (Optional, mV, default `700mV`): The ORP this probe reads in water with 0.1 ppm of hypochlorous acid. This is the calibration, see below.
+- **slope** (Optional, mV, default `80mV`): How much the ORP rises for every tenfold increase of hypochlorous acid.
+- The usual sensor options. The unit is ppm.
+
+Point `orp_sensor`, `ph_sensor` and `temperature_sensor` at circulating sensors when the probes sit in the plumbing. The estimate is worked out again whenever one of its sensors publishes, so it then holds its value while the pump is off, as they do. It has no value until both ORP and pH have one, and it loses its value (Home Assistant shows "unknown") while a reading is NaN or outside what the model covers: ORP 0 to 1000 mV, pH 6 to 9, water 0 to 45 °C. It stops at 20 ppm; a reading of 20 means "off the scale". A probe that just stops publishing is not noticed: the estimate keeps its last value.
+
+**How it works.** An ORP probe responds to hypochlorous acid (HOCl), the form of chlorine that does the work, and not to the rest of what a test kit counts as free chlorine. The estimate takes three steps:
+
+1. *ORP to HOCl.* The ORP is taken to rise by `slope` for every tenfold increase of HOCl, and to be `reference_orp` at 0.1 ppm. There are no dependable published figures for this step. In theory the slope is about 30 mV; real probes in pool water are reported to respond several times more steeply, each make differently, and two probes in the same water can read tens of mV apart. The defaults are round, nominal figures, which is why the estimate needs calibrating.
+2. *HOCl to unbound chlorine.* The share of unbound chlorine that is HOCl follows from the pH and the pKa of HOCl (7.54 at 25 °C), which changes with temperature as measured by Morris (J. Phys. Chem. 70, 1966).
+3. *HOCl to chlorine bound to stabilizer.* Cyanuric acid holds most of the free chlorine in reserve: with 30 ppm of it at pH 7.5, about 97% is bound. The amount is worked out from the three equilibria that dominate at pool pH, with the constants of O'Brien, Morris and Butler (1974) as quoted by Falk et al. (Water 11, 2019, 1314). This is an approximation of their full model: it leaves out the other chlorinated species, which matter below pool pH and when there is more chlorine than stabilizer, and it uses the 25 °C constants at every temperature.
+
+The model and its sources are set out in full in `sensor/chlorine_core.cpp`.
+
+**What limits it.**
+- Small ORP errors are large chlorine errors: with the default slope, 24 mV doubles or halves the estimate. Probes drift as they age and foul, so the calibration does not last.
+- ORP responds to anything that oxidizes or reduces, not just chlorine: non-chlorine shock, bromine, and the hydrogen from a salt cell near the probe can all move it.
+- The stabilizer level is whatever was last entered. It falls with backwashing and rain and rises with stabilized chlorine.
+- The estimate is of free chlorine. It says nothing about combined chlorine.
+
+**Calibrating.**
+1. Measure cyanuric acid with a test kit and enter it as `cyanuric_acid`.
+2. With the pump running and the readings steady, measure free chlorine with a test kit and note the estimate at the same moment.
+3. Add `slope × log10(estimate ÷ test kit reading)` to `reference_orp`. For example, when the estimate is 6.0 and the kit reads 3.0, with the defaults: 700 + 80 × log10(2) = 724 mV.
+4. Leave `slope` alone unless the estimate is right at one chlorine level and wrong at another. To set it, take the ORP and a test kit reading at two chlorine levels at least three times apart, with the same pH and stabilizer: the slope is `(higher ORP − lower ORP) ÷ log10(higher reading ÷ lower reading)`. Then repeat step 3.
 
 ### Actions and conditions
 ```yaml
@@ -230,9 +273,9 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
 The reasons passed to `on_fault` and `on_warning` are `no_flow`, `no_current`, `sensor_lost`, `unexpected_flow`, `unexpected_current`, `no_temperature`, `high_return_temperature`, `max_heating_time`, `not_heating` and `relay_mismatch`.
 
 ## Tests
-The control logic is in `pool_core.cpp`, which includes no ESPHome header, so it is tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.
+The control logic is in `pool_core.cpp` and the chlorine estimate's chemistry in `sensor/chlorine_core.cpp`. Neither includes an ESPHome header, so they are tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.
 
-The rest of the component (its entities, triggers, actions and conditions, the relay writes, what is saved across a restart) is tested as running firmware: `tests/integration/pool_control.yaml` is built for the host platform with a simulated pool around it, started as a program, and driven over the native API as Home Assistant would.
+The rest of the component (its entities, triggers, actions and conditions, the relay writes, what is saved across a restart) is tested as running firmware: `tests/integration/pool_control.yaml` is built for the host platform with a simulated pool around it, started as a program, and driven over the native API as Home Assistant would. The estimated free chlorine sensor is not part of that firmware yet.
 
 ```
 python scripts/run_unit_tests.py        # C++ logic tests; add --zig on a machine with no compiler
