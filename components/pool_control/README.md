@@ -6,7 +6,7 @@ It works with as little as one pump on one relay, and uses whatever else is ther
 
 The design, with the reasoning behind each behavior, is in [docs/pool/pool_control-design.md](../../docs/pool/pool_control-design.md).
 
-> **Status:** the control logic is covered by unit tests, and the configuration and generated code by config tests, but the component has not yet run on hardware.
+> **Status:** the control logic is covered by unit tests, the configuration and generated code by config tests, and the running firmware by host tests against a simulated pool, but the component has not yet run on hardware.
 
 ## How it behaves
 - **Modes.** Each pump is `Off`, `Auto` or `On`. In `Auto` it follows its selected schedule. The pump switch overrides the schedule only until the schedule next changes state, so a pump switched on by hand does not stay on for days.
@@ -230,7 +230,10 @@ The reasons passed to `on_fault` and `on_warning` are `no_flow`, `no_current`, `
 ## Tests
 The control logic is in `pool_core.cpp`, which includes no ESPHome header, so it is tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.
 
+The rest of the component (its entities, triggers, actions and conditions, the relay writes, what is saved across a restart) is tested as running firmware: `tests/integration/pool_control.yaml` is built for the host platform with a simulated pool around it, started as a program, and driven over the native API as Home Assistant would.
+
 ```
 python scripts/run_unit_tests.py        # C++ logic tests; add --zig on a machine with no compiler
 pytest tests/components/pool_control    # config and code generation tests; needs `pip install esphome pytest`
+python scripts/run_host_tests.py        # the running firmware; on Windows this runs in WSL, see the script
 ```
