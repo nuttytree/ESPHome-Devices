@@ -315,6 +315,8 @@ class HeaterCore : public DeviceCore {
   void set_min_temperature_rise(float delta) { this->min_rise_ = delta; }
   /// Stop with a fault when the heater fires without heating, and not only warn about it.
   void set_not_heating_fault(bool fault) { this->not_heating_fault_ = fault; }
+  /// Stop with a fault when the heater fires without a return temperature, and not only warn.
+  void set_return_sensor_lost_fault(bool fault) { this->return_sensor_lost_fault_ = fault; }
   /// The longest the heater may fire without a break before it stops with a fault; 0 for no limit.
   void set_max_heating_time(uint32_t ms) { this->max_heating_ms_ = ms; }
 
@@ -374,6 +376,7 @@ class HeaterCore : public DeviceCore {
   Status hard_status_{Status::STARTING_UP};
   bool has_return_{false};
   bool not_heating_fault_{false};
+  bool return_sensor_lost_fault_{false};
   bool start_pump_{false};
   bool heat_{false};
   bool calling_{false};

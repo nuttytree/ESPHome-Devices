@@ -150,6 +150,7 @@ pool_control:
       ignition_timeout: 4min
       min_temperature_rise: 3°F
       not_heating_action: fault
+      return_sensor_lost_action: fault
       max_heating_time: 12h
       feedback_sensor: heater_contactor
       feedback_timeout: 3s

@@ -263,7 +263,7 @@ void Heater::setup_() {
     // Only the reasons a heater can latch; anything else is not ours
     const auto reason = static_cast<Problem>(saved);
     if (reason == Problem::HIGH_RETURN_TEMPERATURE || reason == Problem::MAX_HEATING_TIME ||
-        reason == Problem::NOT_HEATING) {
+        reason == Problem::NOT_HEATING || reason == Problem::SENSOR_LOST) {
       this->restore_fault(reason);
       this->saved_fault_ = reason;
     }
@@ -301,9 +301,10 @@ void Heater::dump_config_() {
                   "    Max Return Temperature: %.1f°C\n"
                   "    Ignition Timeout: %" PRIu32 " ms\n"
                   "    Min Temperature Rise: %.2f°C\n"
-                  "    Not Heating Action: %s",
+                  "    Not Heating Action: %s\n"
+                  "    Return Sensor Lost Action: %s",
                   this->max_return_, this->ignition_timeout_ms_, this->min_rise_,
-                  this->not_heating_fault_ ? "fault" : "warn");
+                  this->not_heating_fault_ ? "fault" : "warn", this->return_sensor_lost_fault_ ? "fault" : "warn");
   }
   if (this->max_heating_ms_ > 0)
     ESP_LOGCONFIG(TAG, "    Max Heating Time: %" PRIu32 " ms", this->max_heating_ms_);

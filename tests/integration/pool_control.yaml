@@ -101,17 +101,19 @@ pool_control:
           windows:
             - start: "00:00"
               end: "24:00"
-        # One of these two has nothing today, which is how a test gets an idle pump
-        - name: Weekdays
+        # A schedule needs a window, so an idle pump is a schedule for another day. Whatever
+        # the day, one of these two has nothing today or tomorrow, so a test that is
+        # running at midnight still has an idle pump.
+        - name: Mondays
           windows:
             - start: "00:00"
               end: "24:00"
-              days_of_week: MON-FRI
-        - name: Weekend
+              days_of_week: MON
+        - name: Thursdays
           windows:
             - start: "00:00"
               end: "24:00"
-              days_of_week: SAT,SUN
+              days_of_week: THU
     - id: cleaner_pump
       output: cleaner_relay
       requires:
@@ -140,6 +142,7 @@ pool_control:
       ignition_timeout: 3s
       min_temperature_rise: 1°C
       not_heating_action: fault
+      return_sensor_lost_action: fault
       feedback_sensor: heater_contactor
       feedback_timeout: 2s
       on_state:
@@ -228,6 +231,8 @@ sensor:
     unit_of_measurement: °C
     update_interval: 1s
     lambda: |-
+      if (id(sim_return_temperature_silent).state)
+        return {};
       const float rise = id(heater_relay_state).state ? id(sim_heater_rise).state : 0.0f;
       return id(sim_water_temperature).state + rise;
   - platform: pool_control
@@ -305,6 +310,11 @@ switch:
   - platform: template
     id: sim_water_temperature_silent
     name: Sim Water Temperature Silent
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_return_temperature_silent
+    name: Sim Return Temperature Silent
     optimistic: true
     restore_mode: ALWAYS_OFF
   - platform: pool_control
