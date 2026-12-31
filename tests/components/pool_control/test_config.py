@@ -246,6 +246,7 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert rise is not None
     assert float(rise[1]) == pytest.approx(3 / 1.8)
     assert "pool_heater->set_not_heating_fault(true)" in main
+    assert "pool_heater->set_return_sensor_lost_fault(true)" in main
     assert "pool_heater->set_max_heating_time(43200000)" in main
     assert "pool_heater->set_feedback_sensor(heater_contactor)" in main
     assert "pool_heater->set_feedback_timeout(3000)" in main
@@ -426,6 +427,7 @@ def test_heater_defaults(generate_body: Callable[[str], str]) -> None:
         "set_ignition_timeout",
         "set_min_temperature_rise",
         "set_not_heating_fault",
+        "set_return_sensor_lost_fault",
         "set_max_heating_time",
         "set_feedback_sensor",
         "set_feedback_timeout",
@@ -455,8 +457,30 @@ def test_return_sensor_defaults(generate_body: Callable[[str], str]) -> None:
     assert float(rise[1]) == pytest.approx(2 / 1.8)
     # Not heating is a warning unless it is made a fault
     assert "heater->set_not_heating_fault(false)" in main
+    # And so is a return sensor that is lost
+    assert "heater->set_return_sensor_lost_fault(false)" in main
     # The limit on continuous heating stays off until it is asked for
     assert "set_max_heating_time" not in main
+
+
+@pytest.mark.parametrize(
+    ("action", "fault"),
+    [("warn", "false"), ("fault", "true"), ("FAULT", "true")],
+)
+def test_return_sensor_lost_action(
+    generate_body: Callable[[str], str], action: str, fault: str
+) -> None:
+    main = generate_body(
+        PUMP_A
+        + HEATER
+        + "      return_temperature_sensor: return_temperature\n"
+        + f"      return_sensor_lost_action: {action}\n"
+        + SENSORS
+    )
+
+    assert f"heater->set_return_sensor_lost_fault({fault})" in main
+    # The other action is its own option
+    assert "heater->set_not_heating_fault(false)" in main
 
 
 def test_max_heating_time_needs_no_return_sensor(
@@ -953,6 +977,20 @@ def _schedule_with(windows: str) -> str:
             + SENSORS,
             "Unknown value 'ignore'",
             id="unknown not heating action",
+        ),
+        pytest.param(
+            PUMP_A + HEATER + "      return_sensor_lost_action: fault\n" + SENSORS,
+            "return_sensor_lost_action needs return_temperature_sensor to be set",
+            id="return sensor lost action without a return sensor",
+        ),
+        pytest.param(
+            PUMP_A
+            + HEATER
+            + "      return_temperature_sensor: return_temperature\n"
+            + "      return_sensor_lost_action: ignore\n"
+            + SENSORS,
+            "Unknown value 'ignore'",
+            id="unknown return sensor lost action",
         ),
         pytest.param(
             PUMP_A

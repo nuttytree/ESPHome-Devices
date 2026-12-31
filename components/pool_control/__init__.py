@@ -65,6 +65,7 @@ CONF_PUMP_ID = "pump_id"
 CONF_PUMPS = "pumps"
 CONF_REQUIRES = "requires"
 CONF_RETRY_DELAY = "retry_delay"
+CONF_RETURN_SENSOR_LOST_ACTION = "return_sensor_lost_action"
 CONF_RETURN_TEMPERATURE_SENSOR = "return_temperature_sensor"
 CONF_RUN_ON_TIME = "run_on_time"
 CONF_SCHEDULE_OFFSET = "schedule_offset"
@@ -355,6 +356,9 @@ HEATER_SCHEMA = cv.Schema(
             cv.temperature_delta, cv.Range(min=0.0)
         ),
         cv.Optional(CONF_NOT_HEATING_ACTION): cv.one_of("warn", "fault", lower=True),
+        cv.Optional(CONF_RETURN_SENSOR_LOST_ACTION): cv.one_of(
+            "warn", "fault", lower=True
+        ),
         cv.Optional(CONF_MAX_HEATING_TIME): cv.All(
             cv.positive_time_period_milliseconds,
             cv.Range(min=cv.TimePeriod(minutes=1)),
@@ -369,6 +373,7 @@ HEATER_SCHEMA.add_extra(
         CONF_IGNITION_TIMEOUT,
         CONF_MIN_TEMPERATURE_RISE,
         CONF_NOT_HEATING_ACTION,
+        CONF_RETURN_SENSOR_LOST_ACTION,
     )
 )
 
@@ -573,6 +578,11 @@ async def _heater_to_code(hub: cg.MockObj, config: ConfigType) -> None:
         cg.add(
             var.set_not_heating_fault(
                 config.get(CONF_NOT_HEATING_ACTION, "warn") == "fault"
+            )
+        )
+        cg.add(
+            var.set_return_sensor_lost_fault(
+                config.get(CONF_RETURN_SENSOR_LOST_ACTION, "warn") == "fault"
             )
         )
     if (max_heating := config.get(CONF_MAX_HEATING_TIME)) is not None:

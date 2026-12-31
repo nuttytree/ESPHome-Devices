@@ -531,6 +531,9 @@ bool HeaterCore::not_heating_(uint64_t now) const {
 Problem HeaterCore::firing_fault_(uint64_t now) const {
   if (this->has_return_ && !std::isnan(this->max_return_) && this->return_in_ > this->max_return_)
     return Problem::HIGH_RETURN_TEMPERATURE;
+  // Without the reading neither the limit above nor the not-heating check below can see anything
+  if (this->has_return_ && this->return_sensor_lost_fault_ && std::isnan(this->return_in_))
+    return Problem::SENSOR_LOST;
   if (this->max_heating_ms_ > 0 && this->relay_age_(now) >= this->max_heating_ms_)
     return Problem::MAX_HEATING_TIME;
   if (this->not_heating_fault_ && this->not_heating_(now))

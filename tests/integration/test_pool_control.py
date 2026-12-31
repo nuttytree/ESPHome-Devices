@@ -13,7 +13,7 @@ boot delay. Times in the firmware are a few seconds, and the controller decides 
 second, so a wait is a second or so longer than the time it waits for.
 
 The schedules use the real clock. The only thing that depends on it is which of two
-schedules has nothing today, so a test that is running at midnight can fail.
+schedules has nothing today; see idle_schedule().
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ pytestmark = pytest.mark.skipif(
 LEAD_TIME = 2.0
 RUN_ON_TIME = 3.0
 COOLDOWN_TIME = 4.0
+TEMPERATURE_TIMEOUT = 4.0
 # The controller decides once a second, so a delay can look this much shorter from outside
 TICK = 1.0
 
@@ -45,9 +46,14 @@ def wait_until_running(pool) -> None:
 
 
 def idle_schedule() -> str:
-    """The schedule of the main pump that has no window today."""
-    # The firmware reads the same local clock
-    return "Weekend" if time.localtime().tm_wday < 5 else "Weekdays"
+    """A schedule of the main pump that has no window today or tomorrow.
+
+    The firmware reads the same local clock. "Mondays" only has a window on Monday and
+    "Thursdays" only on Thursday, so the one picked here stays empty across midnight,
+    whenever in the test that comes.
+    """
+    # tm_wday: Monday is 0, Sunday is 6
+    return "Thursdays" if time.localtime().tm_wday in (6, 0) else "Mondays"
 
 
 def wait_until_all_off(pool) -> None:
@@ -409,6 +415,54 @@ def test_heater_that_does_not_heat_faults_and_heat_mode_off_clears_it(pool) -> N
     )
 
 
+def test_return_temperature_that_stops_arriving_faults_the_heater(pool) -> None:
+    start_heating(pool)
+
+    pool.turn_on("Sim Return Temperature Silent")
+    silent = time.monotonic()
+    pool.wait_for_all(
+        {
+            "Heater Relay": False,
+            "Heater Problem": True,
+            "Heater Status": "Fault: sensor lost",
+            "Last Fault": "1 pool_heater sensor_lost",
+            "Condition Heater Fault": True,
+        }
+    )
+    # Not before the sensor had been silent for the temperature timeout
+    assert time.monotonic() - silent >= TEMPERATURE_TIMEOUT - 1.5 * TICK
+    # A fault, so no warning came with it
+    assert pool.state("Last Warning") is None
+
+    # The sensor is back, but the fault is latched
+    pool.turn_off("Sim Return Temperature Silent")
+    pool.stays("Heater Relay", False, 4.0)
+    assert pool.state("Heater Status") == "Fault: sensor lost"
+
+    # And it is saved: this reason is one a restart puts back
+    pool.restart()
+    pool.wait_for_all(
+        {
+            "Heater Status": "Fault: sensor lost",
+            "Heater Problem": True,
+            "Condition Heater Fault": True,
+            "Main Running": True,
+        }
+    )
+    pool.stays("Heater Relay", False, 4.0)
+    assert True not in pool.history("Heater Relay")
+
+    pool.press("Heater Reset Fault")
+    pool.wait_for_all(
+        {
+            "Heater Relay": True,
+            "Heater Problem": False,
+            "Heater Status": "Heating",
+            "Condition Heater Fault": False,
+        }
+    )
+
+
 def test_reset_fault_action_clears_a_heater_fault(pool) -> None:
     start_heating(pool)
     pool.set_number("Sim Heater Rise", 20.0)
@@ -675,17 +729,17 @@ def test_shutdown_opens_the_heater_relay_then_the_pump_relays(pool) -> None:
 def test_modes_and_the_schedule_survive_a_restart(pool) -> None:
     wait_until_running(pool)
     pool.select("Main Mode", "Off")
-    pool.select("Main Schedule", "Weekend")
+    pool.select("Main Schedule", "Thursdays")
     pool.select("Cleaner Mode", "Off")
     pool.wait_for_all(
-        {"Main Mode": "Off", "Main Schedule": "Weekend", "Cleaner Mode": "Off"}
+        {"Main Mode": "Off", "Main Schedule": "Thursdays", "Cleaner Mode": "Off"}
     )
 
     pool.restart()
     pool.wait_for_all(
         {
             "Main Mode": "Off",
-            "Main Schedule": "Weekend",
+            "Main Schedule": "Thursdays",
             "Cleaner Mode": "Off",
             "Main Status": "Off",
             "Cleaner Status": "Off",
