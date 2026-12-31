@@ -1,0 +1,17 @@
+# Base for Home Assistant Voice Preview Edition devices: Nabu Casa's firmware
+# with the standard device entities, API key and OTA encryption on top.
+substitutions:
+  esp32_variant: esp32s3
+  # The firmware asks for DEBUG; per-tag levels need a global level that allows them
+  log_level: INFO
+
+packages:
+  voice_pe: github://esphome/home-assistant-voice-pe/home-assistant-voice.yaml
+  device: !include device_esp32_wifi.yaml
+
+# The Voice PE firmware brings its own OTA and Restart button; keep the standard ones
+ota:
+  - id: !remove ota_esphome
+
+button:
+  - id: !remove restart_button

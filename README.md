@@ -108,6 +108,12 @@ Both garage door openers are controlled by [ratgdo](https://paulwieland.github.i
 * [Second Garage Door](./devices/second-garage-door.yaml) — dry-contact variant connected to an old opener
 
 
+## Voice
+### [Home Assistant Voice Preview Edition](https://www.home-assistant.io/voice-pe/)
+Nabu Casa's voice satellite for Home Assistant's Assist. These run the official firmware, pulled straight from the [home-assistant-voice-pe](https://github.com/esphome/home-assistant-voice-pe) GitHub package so they keep getting its updates. The [device_voice_pe](./devices/packages/device_voice_pe.yaml) base package layers my standard entities, API key and OTA encryption on top of it, and drops the firmware's own OTA and Restart button in favor of my standard ones.
+* [Office Voice](./devices/office-voice.yaml)
+
+
 ## Network
 ### Bluetooth Proxy
 An ESP32 running ESPHome's [Bluetooth Proxy](https://esphome.io/components/bluetooth_proxy.html) to extend Home Assistant's Bluetooth range.
