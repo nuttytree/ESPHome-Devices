@@ -380,10 +380,9 @@ button:
   - platform: template
     name: Action Cleaner Run For
     on_press:
-      # Counted from the command, so longer than the wait for the main pump
       - pool_control.pump.run_for:
           id: cleaner_pump
-          duration: 8s
+          duration: 6s
   - platform: template
     name: Action Cleaner Reset Fault
     on_press:
