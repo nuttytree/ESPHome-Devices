@@ -9,6 +9,11 @@ on:
   push:
     branches: [master]
   pull_request:
+  # Pull requests skip the tests and builds they cannot affect, so run everything
+  # once a week against the current ESPHome release.
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -62,12 +67,51 @@ jobs:
           done
           exit $status
 
+  # Works out which components' tests and which device builds a pull request
+  # needs: see scripts/changed_components.py. A push to master runs everything,
+  # and so does the weekly run, which catches a new ESPHome release breaking
+  # something that pull requests have been skipping.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.select.outputs.components }}
+      unit_tests: ${{ steps.select.outputs.unit_tests }}
+      host_tests: ${{ steps.select.outputs.host_tests }}
+      compile_all: ${{ steps.select.outputs.compile_all }}
+      compile_components: ${{ steps.select.outputs.compile_components }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A pull request is checked out as its merge commit, so the first parent
+          # is the base branch and the diff against it is the pull request's change.
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Select the components to test
+        id: select
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python scripts/changed_components.py ${BASE:+--base "$BASE"}
+
   # Tests under tests/: component logic built with a plain C++ compiler and
   # GoogleTest (no ESPHome toolchain), and schema and code generation tests that
   # run ESPHome's own validation in process. Both take seconds.
+  #
+  # A pull request runs only the tests of the components it touches, and skips
+  # the job when it touches none. Branch protection counts a skipped job as
+  # passing; a workflow-level paths filter would leave a required check waiting
+  # for ever. Anything but a clear "false" from the changes job runs the tests,
+  # and an empty component list means all of them, so a failure there cannot
+  # skip tests by accident. The host tests below work the same way.
   unit-tests:
     name: unit tests
     runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.unit_tests != 'false' }}
+    env:
+      COMPONENTS: ${{ needs.changes.outputs.components }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,9 +121,40 @@ jobs:
       - name: Install ESPHome and the test tools
         run: pip install esphome pytest cmake ninja
       - name: Run the C++ logic tests
-        run: python scripts/run_unit_tests.py
+        run: python scripts/run_unit_tests.py --components $COMPONENTS
       - name: Run the config and code generation tests
-        run: pytest tests
+        run: |
+          paths=""
+          for component in $COMPONENTS; do
+            if [ -d "tests/components/$component" ]; then
+              paths="$paths tests/components/$component"
+            fi
+          done
+          pytest ${paths:-tests/components}
+
+  # Tests under tests/integration: a component's firmware built for the host
+  # platform, run as a program on the runner and driven over the native API. They
+  # cover what the unit tests cannot: the entities, triggers and actions, the relay
+  # writes and what is saved across a restart. They take minutes.
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.host_tests != 'false' }}
+    env:
+      COMPONENTS: ${{ needs.changes.outputs.components }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Unpinned, the same as the config job above.
+      - name: Install ESPHome and pytest
+        run: pip install esphome pytest
+      - name: Report ESPHome version
+        run: esphome version
+      - name: Run the host tests
+        run: python scripts/run_host_tests.py --components $COMPONENTS
 
   # Compiling proves the custom C++ components in components/ still build, and
   # the build then feeds clang-tidy (see scripts/clang_tidy.py -- it needs a
@@ -90,10 +165,22 @@ jobs:
   esphome-compile:
     name: compile ${{ matrix.device }}
     runs-on: ubuntu-latest
+    needs: changes
     # Compiles are slow, so skip them on feature-branch pushes; the pull request
     # and the post-merge master push both still get a full build.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') }}
     env:
+      # A pull request only builds the devices it can affect. The job still runs
+      # and passes when its build is not needed, with every step skipped: a
+      # skipped matrix job reports under its unsubstituted name, so the required
+      # check would never arrive. Anything but a clear "false" from the changes
+      # job builds, so a failure there cannot skip a build by accident.
+      BUILD: >-
+        ${{ needs.changes.outputs.compile_all != 'false'
+        || contains(format(' {0} ', needs.changes.outputs.compile_components),
+        format(' {0} ', matrix.component)) }}
       # Cache the ESP-IDF install rather than re-downloading it every run.
       ESPHOME_ESP_IDF_PREFIX: ~/.esphome-idf
       # 2026.10 builds with a precompiled header by default. clang-tidy replays the
@@ -104,24 +191,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - device: pool             # esp32s3 / esp-idf: pool_controller
+          - device: pool  # esp32s3 / esp-idf
+            component: pool_controller
             platform: esp32
-          - device: pool-controller  # esp32s3 / esp-idf: pool_control
+          - device: pool-controller  # esp32s3 / esp-idf
+            component: pool_control
             platform: esp32
-          - device: water-heater     # esp32 / esp-idf: high_temp_water_heater
+          - device: water-heater  # esp32 / esp-idf
+            component: high_temp_water_heater
             platform: esp32
-          - device: hvac             # esp32 / esp-idf: econet_zone_control
+          - device: hvac  # esp32 / esp-idf
+            component: econet_zone_control
             platform: esp32
-          - device: pool-lights      # esp8266: power_cycle_pool_light
+          - device: pool-lights  # esp8266
+            component: power_cycle_pool_light
             platform: esp8266
-          - device: master-bed       # esp8266: bed_sensor
+          - device: master-bed  # esp8266
+            component: bed_sensor
             platform: esp8266
     steps:
+      - name: Report whether this build is needed
+        run: echo "Build needed - $BUILD"
       - uses: actions/checkout@v4
+        if: env.BUILD == 'true'
       - uses: actions/setup-python@v5
+        if: env.BUILD == 'true'
         with:
           python-version: "3.12"
       - name: Cache PlatformIO and ESP-IDF
+        if: env.BUILD == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -131,17 +229,23 @@ jobs:
           restore-keys: build-${{ matrix.platform }}-
       # Unpinned, the same as the config job above.
       - name: Install ESPHome
+        if: env.BUILD == 'true'
         run: pip install esphome
       - name: Generate placeholder secrets
+        if: env.BUILD == 'true'
         run: python scripts/generate_ci_secrets.py
       - name: Compile ${{ matrix.device }}
+        if: env.BUILD == 'true'
         run: esphome compile devices/${{ matrix.device }}.yaml
       # Same clang-tidy version and .clang-tidy check list as upstream ESPHome,
       # so the components here are held to the same C++ rules. Pinned because a
       # new clang-tidy adds checks, which would fail unrelated PRs.
       - name: Install clang-tidy
+        if: env.BUILD == 'true'
         run: pip install clang-tidy==23.1.4
       - name: Register clang-tidy problem matcher
+        if: env.BUILD == 'true'
         run: echo "::add-matcher::.github/workflows/matchers/clang-tidy.json"
       - name: Run clang-tidy on the components ${{ matrix.device }} builds
+        if: env.BUILD == 'true'
         run: python scripts/clang_tidy.py ${{ matrix.device }}

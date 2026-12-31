@@ -1,0 +1,404 @@
+---
+# The firmware the host run tests in test_pool_control.py drive: pool_control with two
+# pumps and a heater, on the host platform, with a simulated plant around it.
+#
+# Everything named "Sim ..." is an input the tests set. Each relay is a template output
+# that shows its state as a binary sensor; flow, current, contactor feedback and the
+# water temperatures follow the relays unless a "Sim ..." entity says otherwise. All
+# times are seconds where a real pool uses minutes, so that a test takes seconds.
+substitutions:
+  # Both are set by the test run; these defaults let `esphome config` read the file.
+  api_port: "6053"
+  components_path: ../../components
+
+esphome:
+  name: pool-control-host
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ${components_path}
+    components: [pool_control]
+
+logger:
+  level: DEBUG
+
+api:
+  port: ${api_port}
+
+time:
+  - platform: host
+    id: clock_source
+
+output:
+  - platform: template
+    id: main_relay
+    type: binary
+    write_action:
+      - logger.log:
+          format: "sim: main relay written %s"
+          args: ["ONOFF(state)"]
+      - binary_sensor.template.publish:
+          id: main_relay_state
+          state: !lambda "return state;"
+  - platform: template
+    id: cleaner_relay
+    type: binary
+    write_action:
+      - logger.log:
+          format: "sim: cleaner relay written %s"
+          args: ["ONOFF(state)"]
+      - binary_sensor.template.publish:
+          id: cleaner_relay_state
+          state: !lambda "return state;"
+  - platform: template
+    id: heater_relay
+    type: binary
+    write_action:
+      - logger.log:
+          format: "sim: heater relay written %s"
+          args: ["ONOFF(state)"]
+      - binary_sensor.template.publish:
+          id: heater_relay_state
+          state: !lambda "return state;"
+
+pool_control:
+  time_id: clock_source
+  boot_delay: 2s
+  interlocks:
+    - emergency_stop
+  on_fault:
+    - lambda: |-
+        static int count = 0;
+        char text[64];
+        snprintf(text, sizeof(text), "%d %s %s", ++count, device, reason);
+        id(last_fault).publish_state(text);
+  on_warning:
+    - lambda: |-
+        static int count = 0;
+        char text[64];
+        snprintf(text, sizeof(text), "%d %s %s", ++count, device, reason);
+        id(last_warning).publish_state(text);
+  pumps:
+    - id: main_pump
+      output: main_relay
+      flow_sensor: main_flow
+      current_sensor: main_current
+      current_on_threshold: 1A
+      sensor_timeout: 3s
+      prime_timeout: 3s
+      loss_timeout: 2s
+      retry_delay: 3s
+      max_retries: 1
+      unexpected_flow_timeout: 3s
+      min_off_time: 1s
+      on_state:
+        - lambda: id(main_on_state).publish_state(status);
+      schedules:
+        - name: All Day
+          windows:
+            - start: "00:00"
+              end: "24:00"
+        # One of these two has nothing today, which is how a test gets an idle pump
+        - name: Weekdays
+          windows:
+            - start: "00:00"
+              end: "24:00"
+              days_of_week: MON-FRI
+        - name: Weekend
+          windows:
+            - start: "00:00"
+              end: "24:00"
+              days_of_week: SAT,SUN
+    - id: cleaner_pump
+      output: cleaner_relay
+      requires:
+        pump: main_pump
+        lead_time: 2s
+        run_on_time: 3s
+      flow_sensor: cleaner_flow
+      not_running_action: fault
+      prime_timeout: 3s
+      loss_timeout: 2s
+      retry_delay: 3s
+      max_retries: 1
+      min_off_time: 1s
+  heaters:
+    - id: pool_heater
+      output: heater_relay
+      requires: main_pump
+      temperature_sensor: water_temperature
+      temperature_timeout: 4s
+      settle_time: 2s
+      cooldown_time: 4s
+      min_on_time: 1s
+      min_off_time: 1s
+      return_temperature_sensor: return_temperature
+      max_return_temperature: 40°C
+      ignition_timeout: 3s
+      min_temperature_rise: 1°C
+      not_heating_action: fault
+      feedback_sensor: heater_contactor
+      feedback_timeout: 2s
+      on_state:
+        - lambda: id(heater_on_state).publish_state(status);
+
+binary_sensor:
+  # What the relays were last told
+  - platform: template
+    id: main_relay_state
+    name: Main Relay
+  - platform: template
+    id: cleaner_relay_state
+    name: Cleaner Relay
+  - platform: template
+    id: heater_relay_state
+    name: Heater Relay
+
+  # The simulated plant
+  - platform: template
+    id: main_flow
+    lambda: |-
+      return id(sim_main_flow_stuck).state ||
+             (id(main_relay_state).state && !id(sim_main_flow_blocked).state &&
+              !id(sim_main_power_off).state);
+  - platform: template
+    id: cleaner_flow
+    lambda: return id(cleaner_relay_state).state && !id(sim_cleaner_flow_blocked).state;
+  - platform: template
+    id: heater_contactor
+    lambda: return id(heater_relay_state).state && !id(sim_heater_contactor_open).state;
+  - platform: template
+    id: emergency_stop
+    lambda: return id(sim_emergency_stop).state;
+
+  # The conditions, as entities
+  - platform: template
+    name: Condition Main Running
+    condition:
+      pool_control.pump.is_running: main_pump
+  - platform: template
+    name: Condition Cleaner Fault
+    condition:
+      pool_control.pump.has_fault: cleaner_pump
+  - platform: template
+    name: Condition Heater Fault
+    condition:
+      pool_control.heater.has_fault: pool_heater
+
+  - platform: pool_control
+    pump_id: main_pump
+    running:
+      name: Main Running
+    problem:
+      name: Main Problem
+  - platform: pool_control
+    pump_id: cleaner_pump
+    running:
+      name: Cleaner Running
+    problem:
+      name: Cleaner Problem
+  - platform: pool_control
+    heater_id: pool_heater
+    problem:
+      name: Heater Problem
+
+sensor:
+  - platform: template
+    id: main_current
+    unit_of_measurement: A
+    update_interval: 1s
+    lambda: |-
+      if (id(sim_main_current_silent).state)
+        return {};
+      return id(main_relay_state).state && !id(sim_main_power_off).state ? 6.0f : 0.0f;
+  - platform: template
+    id: water_temperature
+    unit_of_measurement: °C
+    update_interval: 1s
+    lambda: |-
+      if (id(sim_water_temperature_silent).state)
+        return {};
+      return id(sim_water_temperature).state;
+  # The water leaves the heater warmer than it went in while the heater fires
+  - platform: template
+    id: return_temperature
+    unit_of_measurement: °C
+    update_interval: 1s
+    lambda: |-
+      const float rise = id(heater_relay_state).state ? id(sim_heater_rise).state : 0.0f;
+      return id(sim_water_temperature).state + rise;
+  - platform: pool_control
+    pump_id: main_pump
+    runtime_today:
+      name: Main Runtime Today
+    circulating:
+      - name: Pool Temperature
+        source_id: water_temperature
+        settle_time: 3s
+
+text_sensor:
+  - platform: template
+    id: last_fault
+    name: Last Fault
+  - platform: template
+    id: last_warning
+    name: Last Warning
+  - platform: template
+    id: main_on_state
+    name: Main On State
+  - platform: template
+    id: heater_on_state
+    name: Heater On State
+  - platform: pool_control
+    pump_id: main_pump
+    status:
+      name: Main Status
+  - platform: pool_control
+    pump_id: cleaner_pump
+    status:
+      name: Cleaner Status
+  - platform: pool_control
+    heater_id: pool_heater
+    status:
+      name: Heater Status
+
+switch:
+  - platform: template
+    id: sim_main_flow_blocked
+    name: Sim Main Flow Blocked
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  # The pump's own switch or breaker is off: the relay closes and nothing happens
+  - platform: template
+    id: sim_main_power_off
+    name: Sim Main Power Off
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_main_flow_stuck
+    name: Sim Main Flow Stuck
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_main_current_silent
+    name: Sim Main Current Silent
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_cleaner_flow_blocked
+    name: Sim Cleaner Flow Blocked
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_heater_contactor_open
+    name: Sim Heater Contactor Open
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_emergency_stop
+    name: Sim Emergency Stop
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_water_temperature_silent
+    name: Sim Water Temperature Silent
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  - platform: pool_control
+    pump_id: main_pump
+    pump:
+      name: Main Pump
+    service_mode:
+      name: Service Mode
+  - platform: pool_control
+    pump_id: cleaner_pump
+    pump:
+      name: Cleaner Pump
+
+number:
+  - platform: template
+    id: sim_water_temperature
+    name: Sim Water Temperature
+    optimistic: true
+    min_value: 0
+    max_value: 60
+    step: 0.1
+    initial_value: 25
+  - platform: template
+    id: sim_heater_rise
+    name: Sim Heater Rise
+    optimistic: true
+    min_value: 0
+    max_value: 40
+    step: 0.1
+    initial_value: 5
+
+select:
+  - platform: pool_control
+    pump_id: main_pump
+    mode:
+      name: Main Mode
+    schedule:
+      name: Main Schedule
+  - platform: pool_control
+    pump_id: cleaner_pump
+    mode:
+      name: Cleaner Mode
+
+button:
+  - platform: pool_control
+    pump_id: main_pump
+    reset_fault:
+      name: Main Reset Fault
+    stop_all:
+      name: Stop All
+  - platform: pool_control
+    pump_id: cleaner_pump
+    reset_fault:
+      name: Cleaner Reset Fault
+  - platform: pool_control
+    heater_id: pool_heater
+    reset_fault:
+      name: Heater Reset Fault
+
+  # The actions, as buttons
+  - platform: template
+    name: Action Main Mode Off
+    on_press:
+      - pool_control.pump.set_mode:
+          id: main_pump
+          mode: "OFF"
+  - platform: template
+    name: Action Main Mode On
+    on_press:
+      - pool_control.pump.set_mode:
+          id: main_pump
+          mode: "ON"
+  - platform: template
+    name: Action Cleaner Run For
+    on_press:
+      # Counted from the command, so longer than the wait for the main pump
+      - pool_control.pump.run_for:
+          id: cleaner_pump
+          duration: 8s
+  - platform: template
+    name: Action Cleaner Reset Fault
+    on_press:
+      - pool_control.pump.reset_fault: cleaner_pump
+  - platform: template
+    name: Action Heater Reset Fault
+    on_press:
+      - pool_control.heater.reset_fault: pool_heater
+  - platform: template
+    name: Action Stop All
+    on_press:
+      - pool_control.stop_all:
+
+climate:
+  - platform: pool_control
+    heater_id: pool_heater
+    name: Heater
+    default_target_temperature: 28°C
