@@ -370,7 +370,8 @@ TEST_F(HeaterTest, TheHeaterNeverKeepsThePumpOnByHeating) {
   this->heater.set_heat(true);
   this->tick();
   this->pump.run_for(120000, this->now);
-  this->run(119);
+  // The pump starts a second after the command and runs for 120 s from there
+  this->run(120);
   ASSERT_TRUE(this->heater.relay());
   this->run(1);
   EXPECT_FALSE(this->heater.relay());

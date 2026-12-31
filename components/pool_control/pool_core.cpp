@@ -229,7 +229,11 @@ void PumpCore::run_for(uint32_t ms, uint64_t now) {
   if (this->mode_ == PumpMode::OFF)
     return;
   this->timed_ = true;
+  this->timed_ms_ = ms;
+  // Until the relay turns on this is the deadline for starting; decide_() then replaces it
+  // with the end of the run. A pump that is already on starts counting now.
   this->timed_until_ms_ = now + ms;
+  this->timed_counting_ = this->relay_;
   if (this->override_ == Override::OFF)
     this->override_ = Override::NONE;
 }
@@ -364,6 +368,10 @@ void PumpCore::decide_(uint64_t now) {
 
   if (target && !this->relay_) {
     this->switch_relay_(true, now);
+    if (this->timed_ && !this->timed_counting_) {
+      this->timed_counting_ = true;
+      this->timed_until_ms_ = now + this->timed_ms_;
+    }
     this->running_ = false;
     this->proof_absent_ = false;
     this->tripped_ = false;

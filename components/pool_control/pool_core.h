@@ -198,7 +198,9 @@ class PumpCore : public DeviceCore {
   void set_active_schedule(uint8_t index);
   /// The pump switch. A temporary override that ends at the next schedule transition.
   void manual(bool on);
-  /// Run for a fixed time, in Auto mode, regardless of the schedule.
+  /// Run for a fixed time, in Auto mode, regardless of the schedule. The time counts from
+  /// when the relay turns on, so a wait for the upstream pump or the minimum off-time does
+  /// not shorten the run. A run that has not started within its own duration is dropped.
   void run_for(uint32_t ms, uint64_t now);
   /// Clear a fault, latched or waiting to retry.
   void reset_fault();
@@ -246,6 +248,7 @@ class PumpCore : public DeviceCore {
   uint64_t runtime_today_ms_{0};
   uint32_t lead_time_ms_{5000};
   uint32_t run_on_time_ms_{5000};
+  uint32_t timed_ms_{0};
   uint32_t prime_timeout_ms_{30000};
   uint32_t loss_timeout_ms_{5000};
   uint32_t retry_delay_ms_{300000};
@@ -270,6 +273,7 @@ class PumpCore : public DeviceCore {
   bool has_current_{false};
   bool override_anchor_{false};
   bool timed_{false};
+  bool timed_counting_{false};
   bool run_on_{false};
   bool running_{false};
   bool proof_absent_{false};

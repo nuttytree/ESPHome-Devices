@@ -42,6 +42,53 @@ TEST_F(DependencyTest, DownstreamWaitsForTheLeadTime) {
   EXPECT_EQ(this->cleaner.status(), Status::RUNNING_MANUAL);
 }
 
+TEST_F(DependencyTest, TimedRunCountsFromTheRelayNotFromTheCommand) {
+  this->cleaner.set_lead_time(20000);
+  this->tick();
+  this->cleaner.run_for(60000, this->now);
+  this->run(1);
+  ASSERT_TRUE(this->main.relay());
+  this->run(19);
+  EXPECT_FALSE(this->cleaner.relay());
+  EXPECT_EQ(this->cleaner.status(), Status::WAITING_FOR_PUMP);
+  this->run(1);
+  ASSERT_TRUE(this->cleaner.relay());
+  EXPECT_EQ(this->cleaner.status(), Status::RUNNING_TIMED);
+  this->run(59);
+  EXPECT_TRUE(this->cleaner.relay());
+  this->run(1);
+  EXPECT_FALSE(this->cleaner.relay());
+}
+
+TEST_F(DependencyTest, ATimedRunThatCannotStartWithinItsDurationIsDropped) {
+  this->main.set_mode(PumpMode::OFF);
+  this->tick();
+  this->cleaner.run_for(60000, this->now);
+  this->run(59);
+  EXPECT_EQ(this->cleaner.status(), Status::WAITING_FOR_PUMP);
+  this->run(1);
+  EXPECT_EQ(this->cleaner.status(), Status::IDLE);
+  // The upstream pump coming back later does not start the cleaner by surprise
+  this->main.set_mode(PumpMode::AUTO);
+  this->run(30);
+  EXPECT_FALSE(this->main.relay());
+  EXPECT_FALSE(this->cleaner.relay());
+}
+
+TEST_F(DependencyTest, ATimedRunThatStartsLateStillRunsInFull) {
+  this->main.set_mode(PumpMode::OFF);
+  this->tick();
+  this->cleaner.run_for(60000, this->now);
+  this->run(40);
+  this->main.set_mode(PumpMode::AUTO);
+  this->run(6);
+  ASSERT_TRUE(this->cleaner.relay());
+  this->run(59);
+  EXPECT_TRUE(this->cleaner.relay());
+  this->run(1);
+  EXPECT_FALSE(this->cleaner.relay());
+}
+
 TEST_F(DependencyTest, LeadTimeIsConfigurable) {
   this->cleaner.set_lead_time(20000);
   this->main.set_mode(PumpMode::ON);
