@@ -2,6 +2,33 @@
 
 namespace esphome::bed_sensor {
 
+void PressureHold::set_size(uint8_t size) {
+  if (size < 1) {
+    size = 1;
+  } else if (size > MAX_VACANT_READINGS) {
+    size = MAX_VACANT_READINGS;
+  }
+  this->size_ = size;
+  this->count_ = 0;
+  this->next_ = 0;
+}
+
+float PressureHold::add(float value) {
+  this->values_[this->next_] = value;
+  this->next_ = (this->next_ + 1) % this->size_;
+  if (this->count_ < this->size_) {
+    this->count_++;
+  }
+
+  float lowest = value;
+  for (uint8_t i = 0; i < this->count_; i++) {
+    if (this->values_[i] < lowest) {
+      lowest = this->values_[i];
+    }
+  }
+  return lowest;
+}
+
 float pressure_percent(float value) { return (EMPTY_VALUE - value) * 100 / EMPTY_VALUE; }
 
 Occupancy evaluate(float side_one_value, float side_two_value) {

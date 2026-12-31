@@ -19,6 +19,10 @@ CONF_SIDE_ONE = "side_one"
 CONF_SIDE_TWO = "side_two"
 CONF_SOMEONE_STATUS_NAME = "someone_status_name"
 CONF_STATUS_NAME = "status_name"
+CONF_VACANT_READINGS = "vacant_readings"
+
+# Matches MAX_VACANT_READINGS in bed_core.h
+MAX_VACANT_READINGS = 10
 
 ICON_BED = "mdi:bed"
 
@@ -36,6 +40,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_SIDE_ONE): BED_SIDE_SCHEMA,
         cv.Required(CONF_SIDE_TWO): BED_SIDE_SCHEMA,
         cv.Optional(CONF_SOMEONE_STATUS_NAME, default="Someone"): cv.string,
+        cv.Optional(CONF_VACANT_READINGS, default=1): cv.int_range(
+            min=1, max=MAX_VACANT_READINGS
+        ),
     }
 ).extend(cv.polling_component_schema("2s"))
 
@@ -62,6 +69,7 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_variable(var.set_side_two_output, side_two[CONF_OUTPUT])
 
     cg.add(var.set_someone_name(config[CONF_SOMEONE_STATUS_NAME]))
+    cg.add(var.set_vacant_readings(config[CONF_VACANT_READINGS]))
     # Built here rather than at runtime, so the status text sensor publishes a string
     # literal instead of concatenating one on the heap.
     cg.add(

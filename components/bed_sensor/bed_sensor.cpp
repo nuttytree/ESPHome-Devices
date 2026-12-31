@@ -16,8 +16,9 @@ void BedSensor::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Bed Sensor:\n"
                 "  Side One: %s\n"
-                "  Side Two: %s",
-                this->side_one_name_, this->side_two_name_);
+                "  Side Two: %s\n"
+                "  Vacant Readings: %u",
+                this->side_one_name_, this->side_two_name_, this->vacant_readings_);
 }
 
 void BedSensor::update() {
@@ -25,20 +26,22 @@ void BedSensor::update() {
     this->side_two_output_->set_state(false);
     this->side_one_output_->set_state(true);
     this->adc_sensor_->update();
-    this->side_one_value_ = this->adc_sensor_->state;
-    ESP_LOGV(TAG, "Side one value: %f", this->side_one_value_);
+    const float value = this->adc_sensor_->state;
+    this->side_one_value_ = this->side_one_hold_.add(value);
+    ESP_LOGV(TAG, "Side one value: %f", value);
     if (this->side_one_value_sensor_ != nullptr) {
-      this->side_one_value_sensor_->publish_state(this->side_one_value_);
+      this->side_one_value_sensor_->publish_state(value);
     }
     this->last_updated_side_one_ = true;
   } else {
     this->side_one_output_->set_state(false);
     this->side_two_output_->set_state(true);
     this->adc_sensor_->update();
-    this->side_two_value_ = this->adc_sensor_->state;
-    ESP_LOGV(TAG, "Side two value: %f", this->side_two_value_);
+    const float value = this->adc_sensor_->state;
+    this->side_two_value_ = this->side_two_hold_.add(value);
+    ESP_LOGV(TAG, "Side two value: %f", value);
     if (this->side_two_value_sensor_ != nullptr) {
-      this->side_two_value_sensor_->publish_state(this->side_two_value_);
+      this->side_two_value_sensor_->publish_state(value);
     }
     this->last_updated_side_one_ = false;
   }

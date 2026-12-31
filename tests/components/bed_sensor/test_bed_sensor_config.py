@@ -155,6 +155,7 @@ def test_minimal_config(generate_body: Callable[[str], str]) -> None:
     # Defaults
     assert 'set_someone_name("Someone")' in main
     assert "set_update_interval(2000)" in main
+    assert "set_vacant_readings(1)" in main
     # The combined status is built at codegen time
     assert 'set_combined_name("Alice and Bob")' in main
     # No entities were asked for
@@ -171,6 +172,7 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     main = generate(HERE / "config" / "full.yaml")
 
     assert "set_update_interval(5000)" in main
+    assert "set_vacant_readings(3)" in main
     assert 'set_someone_name("Somebody")' in main
     assert 'set_combined_name("Alice and Bob")' in main
 
@@ -334,6 +336,13 @@ def test_unknown_side_key(errors: Callable[[str], list[str]]) -> None:
 
 def test_invalid_update_interval(errors: Callable[[str], list[str]]) -> None:
     _assert_invalid(errors(HUB + "  update_interval: often\n"), "update_interval")
+
+
+@pytest.mark.parametrize("value", ["0", "11", "often"])
+def test_invalid_vacant_readings(
+    errors: Callable[[str], list[str]], value: str
+) -> None:
+    _assert_invalid(errors(HUB + f"  vacant_readings: {value}\n"), "vacant_readings")
 
 
 def test_platform_without_hub(errors: Callable[[str], list[str]]) -> None:

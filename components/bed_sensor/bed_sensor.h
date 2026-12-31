@@ -42,6 +42,12 @@ class BedSensor final : public PollingComponent {
   void set_someone_name(const char *someone_name) { this->someone_name_ = someone_name; }
   void set_combined_name(const char *combined_name) { this->combined_name_ = combined_name; }
 
+  void set_vacant_readings(uint8_t vacant_readings) {
+    this->vacant_readings_ = vacant_readings;
+    this->side_one_hold_.set_size(vacant_readings);
+    this->side_two_hold_.set_size(vacant_readings);
+  }
+
   void setup() override;
   void dump_config() override;
   void update() override;
@@ -58,8 +64,12 @@ class BedSensor final : public PollingComponent {
   const char *someone_name_{nullptr};
 
   const char *combined_name_{nullptr};
+  PressureHold side_one_hold_;
+  PressureHold side_two_hold_;
+  // The held readings, which the occupancy is based on
   float side_one_value_{EMPTY_VALUE};
   float side_two_value_{EMPTY_VALUE};
+  uint8_t vacant_readings_{1};
   bool last_updated_side_one_{false};
 };
 
