@@ -28,6 +28,25 @@ struct Occupancy {
   Status status;
 };
 
+/// The most vacant readings in a row that can be required.
+static constexpr uint8_t MAX_VACANT_READINGS = 10;
+
+/// Keeps the highest pressure (the lowest raw reading) of a side's latest readings, so a side
+/// only becomes vacant after that many vacant readings in a row but is occupied at once.
+class PressureHold {
+ public:
+  /// How many readings to hold, 1 (no holding) to MAX_VACANT_READINGS.
+  void set_size(uint8_t size);
+  /// Add a raw reading and return the one to evaluate.
+  float add(float value);
+
+ protected:
+  float values_[MAX_VACANT_READINGS]{};
+  uint8_t size_{1};
+  uint8_t count_{0};
+  uint8_t next_{0};
+};
+
 /// The pressure on a side in percent, from its raw ADC reading: 0 at EMPTY_VALUE, 100 at 0.
 float pressure_percent(float value);
 

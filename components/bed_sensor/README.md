@@ -34,6 +34,7 @@ sensor:
 bed_sensor:
   adc_sensor: bed_adc
   update_interval: 2s
+  vacant_readings: 3
   side_one:
     status_name: "Person One"
     output: bed_side_one_output
@@ -68,6 +69,7 @@ The `bed_sensor` component holds the hardware and naming configuration. Only one
   * **output** (Required, id): The ID of a binary output used to power the pressure sensor on this side.
 * **side_two** (Required): Configuration for side two of the bed. Same options as `side_one`.
 * **someone_status_name** (Optional, string, default: `Someone`): The name used in the status text sensor when someone is in the middle of the bed.
+* **vacant_readings** (Optional, int, 1-10, default: `1`): How many readings in a row have to be vacant before a side is reported as vacant. Raise it to ignore brief dropouts, for example when someone rolls over. Becoming occupied is never delayed. It applies to every occupancy entity (the binary sensors, `count` and `status`), but not to the raw side values. Each side is read every second `update_interval`, so with the default interval `3` ignores dropouts of up to two readings (about 8 seconds) and reports a real exit about 8 seconds later than `1` does.
 
 ### `binary_sensor` Platform
 All support the standard binary sensor options and default to `device_class: occupancy` and `icon: mdi:bed`.

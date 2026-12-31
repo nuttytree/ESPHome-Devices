@@ -13,6 +13,9 @@ The ESP8266 only has one analog input, so transistors on pins D0 and D1 select w
 
 This is why there are 3 binary sensors (Chris is in Bed, Melissa is in Bed, Someone is in Bed) plus a Master Bed Count sensor, which is compared against a Home Assistant sensor tracking how many "masters" are home to trigger night mode once everyone is in bed.
 
+## Brief Dropouts
+A side sometimes reads as vacant for a reading or two while someone is still in bed. `vacant_readings: 3` ignores these, so the binary sensors, count and status only change once a side has read vacant three times in a row. A real exit is reported about 8 seconds later as a result.
+
 ## Photos / Schematics
 Wiring schematic: [Schematic.PDF](./Schematic.PDF)
 

@@ -44,6 +44,8 @@ text_sensor:
 
 bed_sensor:
   adc_sensor: adc_sensor
+  # Ignore one or two stray vacant readings while someone is still in bed
+  vacant_readings: 3
   side_one:
     status_name: Melissa
     output: melissa_out

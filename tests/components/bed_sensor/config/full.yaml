@@ -57,6 +57,7 @@ bed_sensor:
   id: bed
   adc_sensor: bed_adc
   update_interval: 5s
+  vacant_readings: 3
   someone_status_name: "Somebody"
   side_one:
     status_name: "Alice"

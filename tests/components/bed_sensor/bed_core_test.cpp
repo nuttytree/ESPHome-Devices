@@ -126,4 +126,72 @@ TEST(BedCoreThresholds, SomeoneUpToTheSideThreshold) {
   EXPECT_FALSE(evaluate(255.0f, 256.0f).someone);
 }
 
+// ── Holding through brief dropouts ───────────────────────────────────────────
+
+TEST(BedCoreHold, DefaultPassesReadingsThrough) {
+  PressureHold hold;
+  EXPECT_FLOAT_EQ(hold.add(OCCUPIED), OCCUPIED);
+  EXPECT_FLOAT_EQ(hold.add(EMPTY), EMPTY);
+  EXPECT_FLOAT_EQ(hold.add(OCCUPIED), OCCUPIED);
+}
+
+TEST(BedCoreHold, FirstReadingIsUsedAtOnce) {
+  PressureHold hold;
+  hold.set_size(3);
+  EXPECT_FLOAT_EQ(hold.add(EMPTY), EMPTY);
+}
+
+TEST(BedCoreHold, OccupiedIsNotDelayed) {
+  PressureHold hold;
+  hold.set_size(3);
+  for (int i = 0; i < 5; i++) {
+    hold.add(EMPTY);
+  }
+  EXPECT_FLOAT_EQ(hold.add(OCCUPIED), OCCUPIED);
+}
+
+TEST(BedCoreHold, IgnoresFewerVacantReadingsThanTheSize) {
+  PressureHold hold;
+  hold.set_size(3);
+  for (int i = 0; i < 4; i++) {
+    EXPECT_TRUE(evaluate(hold.add(OCCUPIED), EMPTY).side_one);
+    EXPECT_TRUE(evaluate(hold.add(EMPTY), EMPTY).side_one);
+    EXPECT_TRUE(evaluate(hold.add(EMPTY), EMPTY).side_one);
+  }
+}
+
+TEST(BedCoreHold, VacantOnTheLastRequiredReading) {
+  PressureHold hold;
+  hold.set_size(3);
+  hold.add(OCCUPIED);
+  EXPECT_TRUE(evaluate(hold.add(EMPTY), EMPTY).side_one);
+  EXPECT_TRUE(evaluate(hold.add(EMPTY), EMPTY).side_one);
+  EXPECT_FALSE(evaluate(hold.add(EMPTY), EMPTY).side_one);
+}
+
+TEST(BedCoreHold, HoldsSomeoneInTheMiddle) {
+  PressureHold one;
+  PressureHold two;
+  one.set_size(2);
+  two.set_size(2);
+  one.add(MIDDLE);
+  two.add(MIDDLE);
+  EXPECT_TRUE(evaluate(one.add(EMPTY), two.add(MIDDLE)).someone);
+  EXPECT_FALSE(evaluate(one.add(EMPTY), two.add(MIDDLE)).someone);
+}
+
+TEST(BedCoreHold, SizeIsKeptInRange) {
+  PressureHold hold;
+  hold.set_size(0);
+  hold.add(OCCUPIED);
+  EXPECT_FLOAT_EQ(hold.add(EMPTY), EMPTY);
+
+  hold.set_size(MAX_VACANT_READINGS + 5);
+  hold.add(OCCUPIED);
+  for (int i = 1; i < MAX_VACANT_READINGS; i++) {
+    EXPECT_FLOAT_EQ(hold.add(EMPTY), OCCUPIED) << i;
+  }
+  EXPECT_FLOAT_EQ(hold.add(EMPTY), EMPTY);
+}
+
 }  // namespace esphome::bed_sensor::testing
