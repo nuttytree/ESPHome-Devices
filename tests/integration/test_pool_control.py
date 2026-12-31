@@ -791,3 +791,87 @@ def test_circulating_sensor_only_follows_its_source_while_the_pump_runs(pool) ->
 
     pool.select("Main Mode", "On")
     pool.wait_for("Pool Temperature", pytest.approx(31.0))
+
+
+# The expected estimates are the hand-checked values of the unit tests in
+# tests/components/pool_control/chlorine_test.cpp.
+
+
+def test_chlorine_estimate_follows_orp_ph_and_temperature(pool) -> None:
+    # 700 mV at pH 7.5 and 25 °C, no stabilizer
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001))
+
+    # One slope (80 mV) down is a tenth of the hypochlorous acid
+    pool.set_number("Sim ORP", 620)
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.01919, abs=0.0002))
+    pool.set_number("Sim ORP", 700)
+
+    # The same ORP at a higher pH means more chlorine
+    pool.set_number("Sim pH", 8.0)
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.3906, abs=0.001))
+    pool.set_number("Sim pH", 7.5)
+
+    # And so does warmer water, a little
+    pool.set_number("Sim Water Temperature", 35.0)
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.2089, abs=0.001))
+
+
+def test_chlorine_estimate_uses_the_stabilizer_and_the_calibration(pool) -> None:
+    # 30 ppm of cyanuric acid, and a probe that reads 20 mV high: 680 mV here is the
+    # 660 mV of the unit test
+    pool.set_number("Sim ORP", 680)
+    pool.wait_for("Estimated Free Chlorine Stabilized", pytest.approx(2.214, abs=0.01))
+    # More than twenty times the estimate for the same water without stabilizer
+    plain = pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1079, abs=0.001))
+    assert pool.state("Estimated Free Chlorine Stabilized") > 20 * plain
+
+    # It has no temperature sensor and assumes 25 °C
+    pool.set_number("Sim Water Temperature", 35.0)
+    pool.wait_for("Estimated Free Chlorine", lambda state: state > plain * 1.05)
+    pool.stays(
+        "Estimated Free Chlorine Stabilized", pytest.approx(2.214, abs=0.01), 3.0
+    )
+
+
+def test_chlorine_estimate_is_withdrawn_for_an_impossible_reading(pool) -> None:
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001))
+    pool.wait_for("Estimated Free Chlorine Stabilized", lambda state: state is not None)
+
+    # A probe that reads pH 9.5 has failed or is not calibrated
+    pool.set_number("Sim pH", 9.5)
+    pool.wait_for_all(
+        {"Estimated Free Chlorine": None, "Estimated Free Chlorine Stabilized": None}
+    )
+    first = len(pool.history("Estimated Free Chlorine"))
+    pool.sleep(3.0)
+    # Said once, not with every reading
+    assert len(pool.history("Estimated Free Chlorine")) == first
+
+    pool.set_number("Sim pH", 7.5)
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001))
+
+    pool.set_number("Sim ORP", 1050)
+    pool.wait_for("Estimated Free Chlorine", None)
+    pool.set_number("Sim ORP", 700)
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001))
+
+
+def test_chlorine_estimate_keeps_its_value_when_a_probe_goes_quiet(pool) -> None:
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001))
+
+    # A circulating source stops publishing whenever the pump is off, so silence is not
+    # a failure: the last pH is used with the readings that still arrive
+    pool.turn_on("Sim pH Silent")
+    pool.sleep(2.0)
+    pool.set_number("Sim pH", 8.0)
+    pool.stays("Estimated Free Chlorine", pytest.approx(0.1919, abs=0.001), 3.0)
+
+    pool.turn_off("Sim pH Silent")
+    pool.wait_for("Estimated Free Chlorine", pytest.approx(0.3906, abs=0.001))
+
+
+def test_chlorine_estimate_reports_its_configuration(pool) -> None:
+    pool.wait_for_log("Cyanuric Acid: 30 ppm")
+    pool.wait_for_log("Reference ORP: 720 mV")
+    pool.wait_for_log(r"Temperature: 25 °C \(no sensor\)")
+    pool.wait_for_log("Temperature Sensor: ")

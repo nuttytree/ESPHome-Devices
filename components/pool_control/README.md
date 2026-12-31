@@ -276,7 +276,7 @@ The reasons passed to `on_fault` and `on_warning` are `no_flow`, `no_current`, `
 ## Tests
 The control logic is in `pool_core.cpp` and the chlorine estimate's chemistry in `sensor/chlorine_core.cpp`. Neither includes an ESPHome header, so they are tested on a desktop with GoogleTest. The configuration schema and the generated C++ are tested with pytest against ESPHome itself.
 
-The rest of the component (its entities, triggers, actions and conditions, the relay writes, what is saved across a restart) is tested as running firmware: `tests/integration/pool_control.yaml` is built for the host platform with a simulated pool around it, started as a program, and driven over the native API as Home Assistant would. The estimated free chlorine sensor is not part of that firmware yet.
+The rest of the component (its entities, triggers, actions and conditions, the relay writes, what is saved across a restart) is tested as running firmware: `tests/integration/pool_control.yaml` is built for the host platform with a simulated pool around it, started as a program, and driven over the native API as Home Assistant would. The estimated free chlorine sensor is part of that firmware, fed by simulated ORP and pH probes.
 
 ```
 python scripts/run_unit_tests.py        # C++ logic tests; add --zig on a machine with no compiler

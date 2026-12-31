@@ -235,6 +235,35 @@ sensor:
         return {};
       const float rise = id(heater_relay_state).state ? id(sim_heater_rise).state : 0.0f;
       return id(sim_water_temperature).state + rise;
+  # The water chemistry probes, which read whatever the tests set
+  - platform: template
+    id: orp
+    unit_of_measurement: mV
+    update_interval: 1s
+    lambda: return id(sim_orp).state;
+  - platform: template
+    id: ph
+    unit_of_measurement: pH
+    update_interval: 1s
+    lambda: |-
+      if (id(sim_ph_silent).state)
+        return {};
+      return id(sim_ph).state;
+  - platform: pool_control
+    estimated_free_chlorine:
+      name: Estimated Free Chlorine
+      orp_sensor: orp
+      ph_sensor: ph
+      temperature_sensor: water_temperature
+  # No temperature sensor, stabilized water and a calibrated probe
+  - platform: pool_control
+    estimated_free_chlorine:
+      name: Estimated Free Chlorine Stabilized
+      orp_sensor: orp
+      ph_sensor: ph
+      cyanuric_acid: 30ppm
+      reference_orp: 720mV
+      slope: 80mV
   - platform: pool_control
     pump_id: main_pump
     runtime_today:
@@ -317,6 +346,11 @@ switch:
     name: Sim Return Temperature Silent
     optimistic: true
     restore_mode: ALWAYS_OFF
+  - platform: template
+    id: sim_ph_silent
+    name: Sim pH Silent
+    optimistic: true
+    restore_mode: ALWAYS_OFF
   - platform: pool_control
     pump_id: main_pump
     pump:
@@ -345,6 +379,22 @@ number:
     max_value: 40
     step: 0.1
     initial_value: 5
+  - platform: template
+    id: sim_orp
+    name: Sim ORP
+    optimistic: true
+    min_value: -100
+    max_value: 1100
+    step: 1
+    initial_value: 700
+  - platform: template
+    id: sim_ph
+    name: Sim pH
+    optimistic: true
+    min_value: 0
+    max_value: 14
+    step: 0.1
+    initial_value: 7.5
 
 select:
   - platform: pool_control
