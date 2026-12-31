@@ -65,16 +65,26 @@ This repo has no PR template and uses no labels. Match recent merged PRs
 
 ## 3. Wait for CI
 
-`master` requires **all nine checks** to pass before a PR can merge:
+`master` requires **all ten checks** to pass before a PR can merge:
 
 ```
 pre-commit        esphome config          unit tests
-compile pool      compile pool-controller compile water-heater
-compile hvac      compile pool-lights     compile master-bed
+host tests        compile pool            compile pool-controller
+compile water-heater                      compile hvac
+compile pool-lights                       compile master-bed
 ```
 
-`enforce_admins` is on, so this applies to the repo owner too. Budget ~5 minutes:
-the six compiles run in parallel, esp32 builds take ~4 min, esp8266 ~2 min.
+`enforce_admins` is on, so this applies to the repo owner too. Budget ~6 minutes
+when everything runs: the six compiles run in parallel (esp32 ~4 min, esp8266
+~2 min) and the host tests take about as long as all of them.
+
+A pull request only runs the tests and builds it can affect, as worked out by
+`scripts/changed_components.py`: the unit and host tests of the components it
+touches, and the builds of the devices that cover them. A change under `devices/`
+or to the shared CI files builds every device. `unit tests` and `host tests` show
+as skipped when not needed, and a compile job passes in a few seconds with its
+steps skipped; both count as passing. Pushes to `master` and a weekly scheduled
+run do everything.
 
 A job added to `.github/workflows/ci.yml` is not required until it is added to the
 branch protection rule, so a new job can fail without blocking a merge. Add it with:

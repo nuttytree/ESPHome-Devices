@@ -8,6 +8,7 @@ compiler and GoogleTest, in seconds, with no ESPHome toolchain.
     python scripts/run_unit_tests.py                 # system compiler (CI, Linux, macOS)
     python scripts/run_unit_tests.py --zig           # compiler from the `ziglang` pip package
     python scripts/run_unit_tests.py -- -R Heater    # extra arguments go to ctest
+    python scripts/run_unit_tests.py --components pool_control bed_sensor
 
 On a machine with no C++ compiler (the usual state of a Windows box), everything
 needed installs from PyPI into a virtualenv, with no system changes:
@@ -73,6 +74,13 @@ def main():
         help="compile with the `ziglang` pip package instead of the system compiler",
     )
     parser.add_argument(
+        "--components",
+        nargs="*",
+        default=[],
+        metavar="NAME",
+        help="only build and run the tests of these components (default: all)",
+    )
+    parser.add_argument(
         "ctest_args", nargs="*", help="extra arguments for ctest, after `--`"
     )
     args = parser.parse_args()
@@ -86,7 +94,15 @@ def main():
     build_dir = args.build_dir.resolve()
     build_dir.mkdir(parents=True, exist_ok=True)
 
-    configure = [cmake, "-S", str(TESTS_DIR), "-B", str(build_dir)]
+    configure = [
+        cmake,
+        "-S",
+        str(TESTS_DIR),
+        "-B",
+        str(build_dir),
+        # Always passed: the build directory remembers the last value
+        f"-DTEST_COMPONENTS={';'.join(args.components)}",
+    ]
     if (ninja := find_tool("ninja")) is not None:
         configure += ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={Path(ninja).as_posix()}"]
     if args.zig:
