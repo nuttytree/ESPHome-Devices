@@ -1,0 +1,7 @@
+substitutions:
+  device_id: office-voice
+  device_name: Office Voice
+  api_key: !secret office_voice_key
+
+packages:
+  device: !include ./packages/device_voice_pe.yaml
