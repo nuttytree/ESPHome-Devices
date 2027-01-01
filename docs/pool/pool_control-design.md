@@ -266,7 +266,7 @@ OFF -> WAITING -> HEATING -> COOLDOWN -> IDLE
 | W-1 | Must | pH, ORP and temperature probes are plain ESPHome sensors configured in the device YAML. The component does not own them. |
 | W-2 | Should | A `pool_control` sensor platform that mirrors a source sensor only while a named pump has been `RUNNING` for a settle time, and otherwise holds its last value. Inline probes read stagnant pipe water when the pump is off. This gives Home Assistant a clean Pool Temperature, pH and ORP history without template sensors. The heater uses the same logic internally (H-4). |
 | W-3 | Later | Dosing outputs, with their own interlocks and daily limits. |
-| W-4 | Later | An estimated free chlorine sensor derived from ORP and pH, with temperature as a minor correction. ORP tracks only the active form of chlorine, so the estimate depends on the stabilizer (cyanuric acid) level, which cannot be measured here. It therefore takes a configurable stabilizer level and a calibration offset set from test kit readings, is named as an estimate, and is never used as a control input. Uses the circulation-gated readings from W-2. |
+| W-4 | Should | An estimated free chlorine sensor derived from ORP and pH, with temperature as a minor correction. ORP tracks only the active form of chlorine, so the estimate depends on the stabilizer (cyanuric acid) level, which cannot be measured here. It therefore takes a configurable stabilizer level and a calibration set from test kit readings (the probe's reference ORP and slope, see "As implemented"), is named as an estimate, and is never used as a control input. Uses the circulation-gated readings from W-2. |
 
 ---
 
