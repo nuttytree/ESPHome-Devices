@@ -202,8 +202,9 @@ class PumpCore : public DeviceCore {
   /// when the relay turns on, so a wait for the upstream pump or the minimum off-time does
   /// not shorten the run. A run that has not started within its own duration is dropped.
   void run_for(uint32_t ms, uint64_t now);
-  /// Clear a fault, latched or waiting to retry.
-  void reset_fault();
+  /// Clear a fault, latched or waiting to retry. Does nothing, and returns false, while the
+  /// cause can still be seen with the pump off: switching it on would only fault it again.
+  bool reset_fault();
   /// Put back a latched fault that was saved before a restart.
   void restore_fault(Problem reason);
 
@@ -236,6 +237,8 @@ class PumpCore : public DeviceCore {
   void account_(uint64_t elapsed, const ClockTime &clock);
   void stop_(uint64_t now);
   bool dry_() const;
+  /// True while the cause of the present fault can be seen without switching the pump on.
+  bool fault_present_() const;
   Status running_status_() const;
 
   std::array<ScheduleWindow, POOL_CONTROL_MAX_WINDOWS> windows_{};
@@ -325,11 +328,13 @@ class HeaterCore : public DeviceCore {
   void set_return_temperature(float temperature) { this->return_in_ = temperature; }
 
   // Commands
-  /// Heat mode on or off. Switching it off also clears a fault, as a pump's Off mode does.
+  /// Heat mode on or off. Switching it off also resets a fault, as a pump's Off mode does.
   void set_heat(bool heat);
   void set_target_temperature(float target) { this->target_ = target; }
-  /// Clear a fault. The heater may fire again once its minimum off-time has passed.
-  void reset_fault() { this->fault_reason_ = Problem::NONE; }
+  /// Clear a fault. The heater may fire again once its minimum off-time has passed. Does
+  /// nothing, and returns false, while the cause can still be seen with the heater off:
+  /// firing it would only fault it again.
+  bool reset_fault();
   /// Put back a fault that was saved before a restart.
   void restore_fault(Problem reason) { this->fault_reason_ = reason; }
 
@@ -356,6 +361,10 @@ class HeaterCore : public DeviceCore {
   Problem firing_warning_(uint64_t now) const;
   /// True if the heater has fired for the ignition timeout and the water comes back no warmer.
   bool not_heating_(uint64_t now) const;
+  /// True if a missing return temperature is a reason not to fire.
+  bool return_blind_() const;
+  /// True while the cause of the present fault can be seen without firing the heater.
+  bool fault_present_() const;
 
   uint64_t cooldown_until_ms_{0};
   uint32_t settle_time_ms_{60000};

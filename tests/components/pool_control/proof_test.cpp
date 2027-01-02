@@ -255,6 +255,52 @@ TEST_F(FaultTest, MaxRetriesZeroLatchesAtOnce) {
   EXPECT_EQ(this->pump.fault_state(), FaultState::LATCHED);
 }
 
+TEST_F(ProofTest, ResetDoesNothingWhileTheCurrentSensorIsStillLost) {
+  this->with_current(Signal::ON);
+  this->pump.set_not_running_action(NotRunningAction::FAULT);
+  this->pump.set_max_retries(0);
+  this->tick();
+  this->run(60);
+  this->pump.set_current(Signal::UNKNOWN);
+  this->run(6);
+  ASSERT_EQ(this->pump.fault_state(), FaultState::LATCHED);
+  ASSERT_EQ(this->pump.problem(), Problem::SENSOR_LOST);
+  // Starting the pump to find out what is already known would only fault it again
+  EXPECT_FALSE(this->pump.reset_fault());
+  this->run_minutes(10);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::FAULT_SENSOR_LOST);
+  // Nor does the Off mode clear it
+  this->pump.set_mode(PumpMode::OFF);
+  EXPECT_EQ(this->pump.fault_state(), FaultState::LATCHED);
+  this->pump.set_mode(PumpMode::ON);
+  // With the sensor back the same reset works
+  this->pump.set_current(Signal::OFF);
+  EXPECT_TRUE(this->pump.reset_fault());
+  this->run(1);
+  EXPECT_TRUE(this->pump.relay());
+}
+
+TEST_F(ProofTest, NoRetryWhileTheCurrentSensorIsStillLost) {
+  this->with_current(Signal::ON);
+  this->pump.set_not_running_action(NotRunningAction::FAULT);
+  this->tick();
+  this->run(60);
+  this->pump.set_current(Signal::UNKNOWN);
+  this->run(6);
+  ASSERT_EQ(this->pump.fault_state(), FaultState::RETRY_WAIT);
+  for (int second = 0; second < 3600; second++) {
+    this->run(1);
+    ASSERT_FALSE(this->pump.relay());
+  }
+  // No attempt was used up, so the retry is still to come
+  EXPECT_EQ(this->pump.fault_state(), FaultState::RETRY_WAIT);
+  EXPECT_EQ(this->pump.status(), Status::FAULT_SENSOR_LOST_RETRY);
+  this->pump.set_current(Signal::OFF);
+  this->run(1);
+  EXPECT_TRUE(this->pump.relay());
+}
+
 TEST_F(FaultTest, ResetClearsALatchedFault) {
   this->pump.set_max_retries(0);
   this->tick();

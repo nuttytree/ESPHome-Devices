@@ -238,10 +238,18 @@ void PumpCore::run_for(uint32_t ms, uint64_t now) {
     this->override_ = Override::NONE;
 }
 
-void PumpCore::reset_fault() {
+bool PumpCore::fault_present_() const {
+  return this->fault_reason_ == Problem::SENSOR_LOST && this->running_proof() == RunningProof::CURRENT &&
+         this->current_ == Signal::UNKNOWN;
+}
+
+bool PumpCore::reset_fault() {
+  if (this->fault_present_())
+    return false;
   this->fault_state_ = FaultState::NONE;
   this->fault_reason_ = Problem::NONE;
   this->retries_ = 0;
+  return true;
 }
 
 void PumpCore::restore_fault(Problem reason) {
@@ -278,7 +286,9 @@ void PumpCore::gather_(uint64_t now, const ClockTime &clock, bool service, bool 
     this->timed_ = false;
   if (this->run_on_ && now >= this->run_on_until_ms_)
     this->run_on_ = false;
-  if (this->fault_state_ == FaultState::RETRY_WAIT && now - this->fault_since_ms_ >= this->retry_delay_ms_) {
+  // A retry that is known to fail is not made: it waits for the cause to go away.
+  if (this->fault_state_ == FaultState::RETRY_WAIT && now - this->fault_since_ms_ >= this->retry_delay_ms_ &&
+      !this->fault_present_()) {
     this->fault_state_ = FaultState::NONE;
     this->fault_reason_ = Problem::NONE;
     this->retries_++;
@@ -512,6 +522,25 @@ void HeaterCore::set_heat(bool heat) {
   this->heat_ = heat;
 }
 
+bool HeaterCore::return_blind_() const {
+  return this->has_return_ && this->return_sensor_lost_fault_ && std::isnan(this->return_in_);
+}
+
+bool HeaterCore::fault_present_() const {
+  if (this->fault_reason_ == Problem::SENSOR_LOST)
+    return this->return_blind_();
+  if (this->fault_reason_ == Problem::HIGH_RETURN_TEMPERATURE)
+    return this->has_return_ && !std::isnan(this->max_return_) && this->return_in_ > this->max_return_;
+  return false;
+}
+
+bool HeaterCore::reset_fault() {
+  if (this->fault_present_())
+    return false;
+  this->fault_reason_ = Problem::NONE;
+  return true;
+}
+
 Problem HeaterCore::problem() const {
   if (this->fault_reason_ != Problem::NONE)
     return this->fault_reason_;
@@ -532,7 +561,7 @@ Problem HeaterCore::firing_fault_(uint64_t now) const {
   if (this->has_return_ && !std::isnan(this->max_return_) && this->return_in_ > this->max_return_)
     return Problem::HIGH_RETURN_TEMPERATURE;
   // Without the reading neither the limit above nor the not-heating check below can see anything
-  if (this->has_return_ && this->return_sensor_lost_fault_ && std::isnan(this->return_in_))
+  if (this->return_blind_())
     return Problem::SENSOR_LOST;
   if (this->max_heating_ms_ > 0 && this->relay_age_(now) >= this->max_heating_ms_)
     return Problem::MAX_HEATING_TIME;
@@ -615,6 +644,7 @@ void HeaterCore::decide_(uint64_t now) {
     }
   }
   bool target = false;
+  bool blind = false;
   Status status;
   if (this->hard_) {
     status = this->hard_status_;
@@ -627,6 +657,10 @@ void HeaterCore::decide_(uint64_t now) {
     status = Status::WAITING_FOR_PUMP;
   } else if (!idle_without_pump && !settled) {
     status = Status::WAITING_FOR_TEMPERATURE;
+  } else if (this->calling_ && !this->relay_ && this->return_blind_()) {
+    // Firing would only end in a fault: wait for the reading, without latching anything
+    blind = true;
+    status = Status::WARNING_SENSOR_LOST;
   } else if (this->calling_) {
     if (this->relay_ || this->relay_age_(now) >= this->min_off_ms_) {
       target = true;
@@ -655,6 +689,8 @@ void HeaterCore::decide_(uint64_t now) {
   this->firing_warning_now_ = this->relay_ ? this->firing_warning_(now) : Problem::NONE;
   if (this->firing_warning_now_ != Problem::NONE)
     status = warning_status(this->firing_warning_now_);
+  if (blind)
+    this->firing_warning_now_ = Problem::SENSOR_LOST;
   this->status_ = status;
 }
 
