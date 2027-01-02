@@ -142,4 +142,119 @@ TEST(Schedule, WindowsBeyondCapacityAreIgnored) {
   EXPECT_FALSE(pump.schedule_demand(at(MONDAY, 12, 30)));
 }
 
+// ── Daylight saving ──────────────────────────────────────────────────────────
+//
+// The schedule follows the local wall clock, so the night the clocks change is a day with
+// an hour missing or an hour twice. These run that night through the whole controller,
+// with a minimum off-time as a real pump has, to show the change costs no extra start.
+
+class DaylightSavingTest : public PoolTest {
+ protected:
+  void SetUp() override {
+    PoolTest::SetUp();
+    this->add(this->pump);
+    this->pump.set_min_off_time(60000);
+    this->pump.set_schedule_count(1);
+  }
+
+  /// Run for the given minutes and count how often the relay closes.
+  int starts_in(uint32_t minutes) {
+    int starts = 0;
+    for (uint32_t i = 0; i < minutes * 60; i++) {
+      const bool was_on = this->pump.relay();
+      this->run(1);
+      starts += this->pump.relay() && !was_on;
+    }
+    return starts;
+  }
+
+  PumpCore pump;
+};
+
+TEST_F(DaylightSavingTest, SpringForwardInsideAWindowDoesNotInterruptThePump) {
+  this->pump.add_window(0, 1 * 60, 4 * 60, 60, EVERY_DAY);
+  // Early enough that the minimum off-time after power-up is over when the window opens
+  this->set_time(SUNDAY, 0, 58);
+  this->tick();
+  EXPECT_EQ(this->starts_in(61), 1);
+  this->run(59);
+  // 01:59:59 is followed by 03:00:00
+  this->set_time(SUNDAY, 3, 0);
+  EXPECT_EQ(this->starts_in(59), 0);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::RUNNING_SCHEDULE);
+  EXPECT_EQ(this->starts_in(2), 0);
+  EXPECT_FALSE(this->pump.relay());
+  // Three hours on the clock were two hours of running
+  EXPECT_NEAR(this->pump.runtime_today_s(), 2 * 3600, 5);
+}
+
+TEST_F(DaylightSavingTest, AWindowInTheMissingHourDoesNotRunThatNight) {
+  this->pump.add_window(0, 2 * 60, 3 * 60, 60, EVERY_DAY);
+  this->set_time(SUNDAY, 1, 30);
+  this->tick();
+  EXPECT_EQ(this->starts_in(29), 0);
+  this->run(59);
+  this->set_time(SUNDAY, 3, 0);
+  EXPECT_EQ(this->starts_in(120), 0);
+  EXPECT_EQ(this->pump.status(), Status::IDLE);
+  EXPECT_EQ(this->pump.runtime_today_s(), 0u);
+}
+
+TEST_F(DaylightSavingTest, SpringForwardIntoAWindowStartsThePumpOnce) {
+  this->pump.add_window(0, 3 * 60, 4 * 60, 60, EVERY_DAY);
+  this->set_time(SUNDAY, 1, 30);
+  this->tick();
+  EXPECT_EQ(this->starts_in(29), 0);
+  this->run(59);
+  this->set_time(SUNDAY, 3, 0);
+  EXPECT_EQ(this->starts_in(59), 1);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->starts_in(2), 0);
+  EXPECT_FALSE(this->pump.relay());
+}
+
+TEST_F(DaylightSavingTest, FallBackRunsAWindowInTheRepeatedHourTwiceWithoutARestart) {
+  this->pump.add_window(0, 1 * 60, 2 * 60, 60, EVERY_DAY);
+  this->set_time(SUNDAY, 0, 59);
+  this->tick();
+  EXPECT_EQ(this->starts_in(60), 1);
+  this->run(59);
+  // 01:59:59 is followed by 01:00:00
+  this->set_time(SUNDAY, 1, 0);
+  EXPECT_EQ(this->starts_in(59), 0);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->starts_in(2), 0);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_NEAR(this->pump.runtime_today_s(), 2 * 3600, 5);
+}
+
+TEST_F(DaylightSavingTest, FallBackAfterAWindowRunsItAgain) {
+  // 01:00 to 01:30 has ended when the clock goes back to 01:00, so it comes round again
+  this->pump.add_window(0, 1 * 60, 1 * 60 + 30, 60, EVERY_DAY);
+  this->set_time(SUNDAY, 0, 59);
+  this->tick();
+  EXPECT_EQ(this->starts_in(60), 1);
+  EXPECT_FALSE(this->pump.relay());
+  this->run(59);
+  this->set_time(SUNDAY, 1, 0);
+  EXPECT_EQ(this->starts_in(60), 1);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_NEAR(this->pump.runtime_today_s(), 3600, 5);
+}
+
+TEST_F(DaylightSavingTest, AManualStartSurvivesSpringForwardWhenTheScheduleDoesNotChange) {
+  this->pump.add_window(0, 2 * 60, 3 * 60, 60, EVERY_DAY);
+  this->set_time(SUNDAY, 1, 30);
+  this->tick();
+  this->pump.manual(true);
+  EXPECT_EQ(this->starts_in(29), 1);
+  this->run(59);
+  // The window that would have ended the override never happens: off before, off after
+  this->set_time(SUNDAY, 3, 0);
+  EXPECT_EQ(this->starts_in(30), 0);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::RUNNING_MANUAL);
+}
+
 }  // namespace esphome::pool_control::testing

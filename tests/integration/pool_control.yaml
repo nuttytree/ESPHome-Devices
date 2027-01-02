@@ -93,6 +93,7 @@ pool_control:
       retry_delay: 3s
       max_retries: 1
       unexpected_flow_timeout: 3s
+      unexpected_current_timeout: 3s
       min_off_time: 1s
       on_state:
         - lambda: id(main_on_state).publish_state(status);
@@ -217,6 +218,8 @@ sensor:
     lambda: |-
       if (id(sim_main_current_silent).state)
         return {};
+      if (id(sim_main_current_stuck).state)
+        return 6.0f;
       return id(main_relay_state).state && !id(sim_main_power_off).state ? 6.0f : 0.0f;
   - platform: template
     id: water_temperature
@@ -310,6 +313,12 @@ switch:
   - platform: template
     id: sim_main_power_off
     name: Sim Main Power Off
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+  # A contactor that has welded shut: the motor draws current whatever the relay does
+  - platform: template
+    id: sim_main_current_stuck
+    name: Sim Main Current Stuck
     optimistic: true
     restore_mode: ALWAYS_OFF
   - platform: template

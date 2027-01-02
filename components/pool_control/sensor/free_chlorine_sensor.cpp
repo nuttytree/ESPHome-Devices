@@ -12,8 +12,9 @@ ESPHOME_LOG_TAG(TAG, "pool_control.sensor");
 static float reading(const sensor::Sensor *sensor) { return sensor->has_state() ? sensor->state : NAN; }
 
 void FreeChlorineSensor::setup() {
-  // The sources usually publish one after another. Working the estimate out in loop()
-  // publishes it once for readings that arrive together, not once for each.
+  // The estimate is worked out in loop(), not in the sources' callbacks. Readings that
+  // arrive in the same pass of the main loop give one estimate; sources that publish in
+  // different passes, as separate sensors usually do, give one each.
   auto changed = [this](float) { this->enable_loop(); };
   this->orp_sensor_->add_on_state_callback(changed);
   this->ph_sensor_->add_on_state_callback(changed);

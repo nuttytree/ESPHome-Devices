@@ -475,8 +475,58 @@ TEST_F(FaultTest, ARestoredFaultIsLatched) {
 }
 
 TEST_F(FaultTest, RestoringNoFaultDoesNothing) {
-  this->pump.restore_fault(Problem::NONE);
+  EXPECT_FALSE(this->pump.restore_fault(Problem::NONE));
   EXPECT_EQ(this->pump.fault_state(), FaultState::NONE);
+}
+
+// Saved state is read back as raw bytes. Flash that was written by other firmware, or
+// by a version with other numbers, must not stop a pump for a reason it cannot show.
+
+TEST_F(FaultTest, ASavedReasonAPumpCannotHaveIsNotRestored) {
+  for (const Problem reason : {Problem::UNEXPECTED_FLOW, Problem::UNEXPECTED_CURRENT, Problem::NO_TEMPERATURE,
+                               Problem::HIGH_RETURN_TEMPERATURE, Problem::MAX_HEATING_TIME, Problem::NOT_HEATING,
+                               Problem::RELAY_MISMATCH, static_cast<Problem>(0x7F), static_cast<Problem>(0xFF)}) {
+    EXPECT_FALSE(this->pump.restore_fault(reason)) << "reason " << int(reason);
+    EXPECT_FALSE(this->pump.restore_fault(reason, FaultState::RETRY_WAIT, 1, this->now)) << "reason " << int(reason);
+  }
+  EXPECT_EQ(this->pump.fault_state(), FaultState::NONE);
+  EXPECT_FALSE(this->pump.has_problem());
+  EXPECT_EQ(this->pump.retries(), 0);
+  this->pump.set_flow(Signal::ON);
+  this->tick();
+  EXPECT_TRUE(this->pump.relay());
+}
+
+TEST_F(FaultTest, ASavedFaultStateThatDoesNotExistIsNotRestored) {
+  for (const uint8_t state : {uint8_t{3}, uint8_t{0x7F}, uint8_t{0xFF}}) {
+    EXPECT_FALSE(this->pump.restore_fault(Problem::NO_FLOW, static_cast<FaultState>(state), 0, this->now))
+        << "state " << int(state);
+  }
+  EXPECT_FALSE(this->pump.restore_fault(Problem::NO_FLOW, FaultState::NONE, 0, this->now));
+  EXPECT_EQ(this->pump.fault_state(), FaultState::NONE);
+  EXPECT_FALSE(this->pump.has_problem());
+}
+
+TEST_F(FaultTest, EveryReasonAPumpFaultsForIsRestored) {
+  for (const Problem reason : {Problem::NO_FLOW, Problem::NO_CURRENT, Problem::SENSOR_LOST}) {
+    EXPECT_TRUE(this->pump.restore_fault(reason)) << "reason " << int(reason);
+    EXPECT_EQ(this->pump.fault_state(), FaultState::LATCHED);
+    EXPECT_EQ(this->pump.problem(), reason);
+  }
+}
+
+TEST_F(FaultTest, MoreSavedRetriesThanAreAllowedCountAsAllUsed) {
+  this->pump.set_max_retries(2);
+  this->pump.set_retry_delay(3000);
+  EXPECT_TRUE(this->pump.restore_fault(Problem::NO_FLOW, FaultState::RETRY_WAIT, 0xFF, this->now));
+  EXPECT_EQ(this->pump.retries(), 2);
+  // It still gets the retry it was waiting for, and that is the last one
+  this->tick();
+  this->run(3);
+  EXPECT_TRUE(this->pump.relay());
+  this->run(30);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_EQ(this->pump.fault_state(), FaultState::LATCHED);
 }
 
 TEST_F(FaultTest, NoCurrentFaultsWhenCurrentIsTheProof) {
@@ -631,6 +681,54 @@ TEST_F(ProofTest, CurrentWhileOffWarns) {
   this->run(30);
   EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_CURRENT);
   EXPECT_EQ(this->pump.status(), Status::WARNING_UNEXPECTED_CURRENT);
+}
+
+TEST_F(ProofTest, CurrentWhileOffHasItsOwnTimeout) {
+  this->with_flow();
+  this->with_current();
+  this->pump.set_unexpected_flow_timeout(30000);
+  this->pump.set_unexpected_current_timeout(5000);
+  this->pump.set_mode(PumpMode::AUTO);
+  this->tick();
+  this->pump.set_current(Signal::ON);
+  this->run(4);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_CURRENT);
+}
+
+TEST_F(ProofTest, FlowWhileOffIsNotHeldToTheCurrentTimeout) {
+  this->with_flow();
+  this->with_current();
+  this->pump.set_unexpected_flow_timeout(30000);
+  this->pump.set_unexpected_current_timeout(5000);
+  this->pump.set_mode(PumpMode::AUTO);
+  this->tick();
+  this->pump.set_flow(Signal::ON);
+  this->run(29);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_FLOW);
+}
+
+TEST_F(ProofTest, CurrentWhileOffShowsWhileFlowIsStillCoasting) {
+  // A contactor that has welded shut: water and current both carry on after the stop
+  this->with_flow(Signal::ON);
+  this->with_current(Signal::ON);
+  this->pump.set_unexpected_flow_timeout(30000);
+  this->pump.set_unexpected_current_timeout(5000);
+  this->tick();
+  this->run(60);
+  this->pump.set_mode(PumpMode::OFF);
+  // The relay opens on the next tick, and the timeouts count from there
+  this->run(5);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_CURRENT);
+  this->run(24);
+  EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_CURRENT);
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::UNEXPECTED_FLOW);
 }
 
 TEST_F(ProofTest, FlowCoastingDownAfterAStopIsNotAWarning) {

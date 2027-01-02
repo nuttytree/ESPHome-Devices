@@ -95,12 +95,9 @@ void Pump::setup_() {
   if (this->pref_.load(&saved) && saved.mode <= static_cast<uint8_t>(PumpMode::ON)) {
     this->set_mode(static_cast<PumpMode>(saved.mode));
     this->set_active_schedule(saved.schedule);
-    // Only the reasons a pump can be stopped for; anything else is not ours
-    const auto reason = static_cast<Problem>(saved.fault);
-    const auto state = static_cast<FaultState>(saved.fault_state);
-    if ((reason == Problem::NO_FLOW || reason == Problem::NO_CURRENT || reason == Problem::SENSOR_LOST) &&
-        (state == FaultState::RETRY_WAIT || state == FaultState::LATCHED))
-      this->restore_fault(reason, state, saved.retries, millis_64());
+    // The core takes only a fault a pump can have and passes over anything else
+    this->restore_fault(static_cast<Problem>(saved.fault), static_cast<FaultState>(saved.fault_state), saved.retries,
+                        millis_64());
   }
   this->saved_ = this->snapshot_();
   // A fault that was there before the restart has been reported: on_fault is for new ones
@@ -278,11 +275,9 @@ void Heater::setup_() {
   this->pref_ = global_preferences->make_preference<uint8_t>(this->preference_key_);
   uint8_t saved = 0;
   if (this->pref_.load(&saved)) {
-    // Only the reasons a heater can latch; anything else is not ours
+    // The core takes only a reason a heater latches and passes over anything else
     const auto reason = static_cast<Problem>(saved);
-    if (reason == Problem::HIGH_RETURN_TEMPERATURE || reason == Problem::MAX_HEATING_TIME ||
-        reason == Problem::NOT_HEATING || reason == Problem::SENSOR_LOST) {
-      this->restore_fault(reason);
+    if (this->restore_fault(reason)) {
       this->saved_fault_ = reason;
       // It has been reported before the restart: on_fault is for new ones
       this->published_fault_ = true;

@@ -588,6 +588,20 @@ def test_flow_without_current_is_a_warning_and_the_pump_keeps_running(pool) -> N
     assert pool.history("Main Relay").count(True) == 1
 
 
+def test_current_while_the_pump_is_off_is_a_warning(pool) -> None:
+    wait_until_all_off(pool)
+
+    pool.turn_on("Sim Main Current Stuck")
+    pool.wait_for_all(
+        {"Main Problem": True, "Main Status": "Warning: current while off"}
+    )
+    assert re.fullmatch(r"\d+ main_pump unexpected_current", pool.state("Last Warning"))
+    assert pool.state("Main Relay") is False
+
+    pool.turn_off("Sim Main Current Stuck")
+    pool.wait_for_all({"Main Problem": False, "Main Status": "Idle"})
+
+
 def test_flow_while_the_pump_is_off_is_a_warning(pool) -> None:
     wait_until_all_off(pool)
 
@@ -861,6 +875,32 @@ def test_circulating_sensor_only_follows_its_source_while_the_pump_runs(pool) ->
 
     pool.select("Main Mode", "On")
     pool.wait_for("Pool Temperature", pytest.approx(31.0))
+
+
+def test_circulating_sensor_loses_its_value_when_its_source_fails_in_moving_water(
+    pool,
+) -> None:
+    wait_until_running(pool)
+    pool.wait_for("Pool Temperature", pytest.approx(25.0))
+
+    # The probe stops giving readings and reports that it has none
+    pool.turn_on("Sim Water Temperature Silent")
+    pool.sleep(2 * TICK)
+    pool.press("Sim Temperature Glitch")
+    pool.wait_for("Pool Temperature", None)
+
+    # Its next reading is passed on again
+    pool.set_number("Sim Water Temperature", 27.0)
+    pool.turn_off("Sim Water Temperature Silent")
+    pool.wait_for("Pool Temperature", pytest.approx(27.0))
+
+    # With the pump off the source is not believed, whatever it says: the value stays
+    pool.select("Main Mode", "Off")
+    pool.wait_for("Main Running", False)
+    pool.turn_on("Sim Water Temperature Silent")
+    pool.sleep(2 * TICK)
+    pool.press("Sim Temperature Glitch")
+    pool.stays("Pool Temperature", pytest.approx(27.0), 3.0)
 
 
 # The expected estimates are the hand-checked values of the unit tests in

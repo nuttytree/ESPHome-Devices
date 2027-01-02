@@ -210,7 +210,8 @@ def test_full_config(generate: Callable[[Path], str]) -> None:
     assert "main_pump->set_loss_timeout(8000)" in main
     assert "main_pump->set_retry_delay(600000)" in main
     assert "main_pump->set_max_retries(3)" in main
-    assert "main_pump->set_unexpected_timeout(60000)" in main
+    assert "main_pump->set_unexpected_flow_timeout(60000)" in main
+    assert "main_pump->set_unexpected_current_timeout(10000)" in main
     assert "main_pump->set_min_off_time(60000)" in main
     assert "main_pump->set_schedule_count(2)" in main
     # Monday to Friday is bits 1 to 5, the weekend bits 0 and 6
@@ -392,7 +393,8 @@ def test_pump_defaults(generate_body: Callable[[str], str]) -> None:
         "pump_a->set_loss_timeout(5000)",
         "pump_a->set_retry_delay(300000)",
         "pump_a->set_max_retries(2)",
-        "pump_a->set_unexpected_timeout(30000)",
+        "pump_a->set_unexpected_flow_timeout(30000)",
+        "pump_a->set_unexpected_current_timeout(30000)",
         "pump_a->set_min_on_time(0)",
         "pump_a->set_min_off_time(60000)",
         "pump_a->set_schedule_offset(0)",
@@ -1449,3 +1451,115 @@ def test_chlorine_estimate_shares_an_entry_with_a_pump(
 
     assert "pump_a->set_runtime_today_sensor(" in main
     assert "chlorine->set_orp_sensor(current_a)" in main
+
+
+# ── Defaults written twice ───────────────────────────────────────────────────
+
+# A default lives in the schema, which is what a device gets, and again as the starting
+# value of a C++ member, which is what the C++ unit tests get. Nothing else ties the two
+# together, so each row here does: the variable and setter in the generated code, and
+# where the C++ value is written.
+_CORE_H = "pool_core.h"
+_ADAPTER_H = "pool_control.h"
+_DEFAULTS_WRITTEN_TWICE = [
+    ("poolcontrol", "set_boot_delay", _CORE_H, "boot_delay_ms_"),
+    ("pump_a", "set_prime_timeout", _CORE_H, "prime_timeout_ms_"),
+    ("pump_a", "set_loss_timeout", _CORE_H, "loss_timeout_ms_"),
+    ("pump_a", "set_retry_delay", _CORE_H, "retry_delay_ms_"),
+    ("pump_a", "set_max_retries", _CORE_H, "max_retries_"),
+    ("pump_a", "set_unexpected_flow_timeout", _CORE_H, "unexpected_flow_timeout_ms_"),
+    (
+        "pump_a",
+        "set_unexpected_current_timeout",
+        _CORE_H,
+        "unexpected_current_timeout_ms_",
+    ),
+    ("pump_a", "set_schedule_offset", _CORE_H, "schedule_offset_"),
+    ("pump_a", "set_min_on_time", _CORE_H, "min_on_ms_"),
+    ("pump_a", "set_min_off_time", _CORE_H, "PumpCore:min_off_ms_"),
+    ("pump_a", "set_feedback_timeout", _CORE_H, "feedback_timeout_ms_"),
+    ("pump_a", "set_sensor_timeout", _ADAPTER_H, "sensor_timeout_ms_"),
+    ("pump_a", "set_current_on_threshold", _ADAPTER_H, "current_on_threshold_"),
+    ("pump_b", "set_lead_time", _CORE_H, "lead_time_ms_"),
+    ("pump_b", "set_run_on_time", _CORE_H, "run_on_time_ms_"),
+    ("heater", "set_settle_time", _CORE_H, "settle_time_ms_"),
+    ("heater", "set_cooldown_time", _CORE_H, "cooldown_time_ms_"),
+    ("heater", "set_ignition_timeout", _CORE_H, "ignition_timeout_ms_"),
+    ("heater", "set_heat_deadband", _CORE_H, "deadband_"),
+    ("heater", "set_heat_overrun", _CORE_H, "overrun_"),
+    ("heater", "set_min_temperature_rise", _CORE_H, "min_rise_"),
+    ("heater", "set_min_on_time", _CORE_H, "HeaterCore:min_on_ms_"),
+    ("heater", "set_min_off_time", _CORE_H, "HeaterCore:min_off_ms_"),
+    ("heater", "set_temperature_timeout", _ADAPTER_H, "temperature_timeout_ms_"),
+    (
+        "circulating",
+        "set_settle_time",
+        "sensor/circulating_sensor.h",
+        "settle_time_ms_",
+    ),
+    ("chlorine", "set_reference_orp", "sensor/chlorine_core.h", "reference_orp"),
+    ("chlorine", "set_slope", "sensor/chlorine_core.h", "slope"),
+    ("chlorine", "set_cyanuric_acid", "sensor/chlorine_core.h", "cyanuric_acid"),
+]
+_NUMBER = r"(-?[0-9]+(?:\.[0-9]+)?)f?"
+
+
+def _cpp_default(header: str, member: str) -> float:
+    """The value a member starts with: `member{value}`, or `Class:member` for one that
+    the class sets in its constructor."""
+    source = (COMPONENTS / "pool_control" / header).read_text(encoding="utf-8")
+    cls, _, name = member.rpartition(":")
+    if cls:
+        pattern = rf"\b{cls}\(\) \{{[^}}]*this->{name} = {_NUMBER};"
+    else:
+        pattern = rf"\b{name}\{{{_NUMBER}\}}"
+    found = re.findall(pattern, source)
+    assert len(found) == 1, f"{member} in {header}: {found}"
+    return float(found[0])
+
+
+def test_cpp_member_defaults_match_the_schema(
+    generate_body: Callable[[str], str],
+) -> None:
+    main = generate_body(
+        textwrap.dedent(
+            """
+            pool_control:
+              id: poolcontrol
+              pumps:
+                - id: pump_a
+                  output: relay_a
+                  current_sensor: current_a
+                  feedback_sensor: contactor_a
+                - id: pump_b
+                  output: relay_b
+                  requires: pump_a
+              heaters:
+                - id: heater
+                  output: relay_d
+                  requires: pump_a
+                  temperature_sensor: temperature
+                  return_temperature_sensor: return_temperature
+            """
+        )
+        + SENSORS
+        # SENSORS ends with its list of sensors, so this joins that list
+        + "  - platform: pool_control\n"
+        "    pump_id: pump_a\n"
+        "    circulating:\n"
+        "      - id: circulating\n"
+        "        name: Circulating\n"
+        "        source_id: temperature\n"
+        "    estimated_free_chlorine:\n"
+        "      id: chlorine\n"
+        "      name: Estimated Free Chlorine\n"
+        "      orp_sensor: current_a\n"
+        "      ph_sensor: temperature\n"
+    )
+
+    for variable, setter, header, member in _DEFAULTS_WRITTEN_TWICE:
+        generated = re.findall(rf"\b{variable}->{setter}\({_NUMBER}\)", main)
+        assert len(generated) == 1, f"{variable}->{setter}: {generated}"
+        assert float(generated[0]) == pytest.approx(
+            _cpp_default(header, member), abs=1e-3
+        ), f"{variable}->{setter} against {member} in {header}"
