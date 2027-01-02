@@ -248,6 +248,7 @@ class PumpCore : public DeviceCore {
   uint64_t running_since_ms_{0};
   uint64_t proof_absent_since_ms_{0};
   uint64_t dry_since_ms_{0};
+  uint64_t idle_since_ms_{0};
   uint64_t fault_since_ms_{0};
   uint64_t timed_until_ms_{0};
   uint64_t run_on_until_ms_{0};
@@ -285,6 +286,7 @@ class PumpCore : public DeviceCore {
   bool proof_absent_{false};
   bool tripped_{false};
   bool dry_tracking_{false};
+  bool idle_tracking_{false};
   bool runtime_day_set_{false};
   bool clock_valid_{false};
   // Recomputed on every tick

@@ -174,6 +174,76 @@ TEST_F(ProofTest, TheWarningIsForgottenWhenThePumpStops) {
   EXPECT_FALSE(this->pump.has_problem());
 }
 
+// ── Flow without current ─────────────────────────────────────────────────────
+
+TEST_F(ProofTest, FlowWithoutCurrentIsAWarningThatDoesNotStopThePump) {
+  this->with_flow(Signal::ON);
+  this->with_current(Signal::OFF);
+  this->tick();
+  // Not before the prime timeout: the current reading may lag the relay
+  this->run(29);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::NO_CURRENT);
+  EXPECT_EQ(this->pump.status(), Status::WARNING_NO_CURRENT);
+  // The flow is the proof, so the pump still counts as running
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_TRUE(this->pump.running());
+  EXPECT_EQ(this->pump.fault_state(), FaultState::NONE);
+  this->run_minutes(60);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_TRUE(this->pump.running());
+  this->pump.set_current(Signal::ON);
+  this->run(1);
+  EXPECT_FALSE(this->pump.has_problem());
+  EXPECT_EQ(this->pump.status(), Status::RUNNING_MANUAL);
+}
+
+TEST_F(ProofTest, CurrentThatDropsOutBrieflyWhileWaterFlowsIsNoWarning) {
+  this->with_flow(Signal::ON);
+  this->with_current(Signal::ON);
+  this->tick();
+  this->run(120);
+  this->pump.set_current(Signal::OFF);
+  this->run(4);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->pump.set_current(Signal::ON);
+  this->run(1);
+  this->pump.set_current(Signal::OFF);
+  // The loss timeout counts from the latest drop, which the first tick after it sees
+  this->run(5);
+  EXPECT_FALSE(this->pump.has_problem());
+  this->run(1);
+  EXPECT_EQ(this->pump.problem(), Problem::NO_CURRENT);
+}
+
+TEST_F(ProofTest, ALostCurrentSensorIsNoWarningWhileWaterFlows) {
+  this->with_flow(Signal::ON);
+  this->with_current(Signal::UNKNOWN);
+  this->tick();
+  this->run_minutes(10);
+  EXPECT_TRUE(this->pump.running());
+  EXPECT_FALSE(this->pump.has_problem());
+}
+
+TEST_F(ProofTest, NoCurrentWarningIsForgottenWhenThePumpStops) {
+  this->with_flow(Signal::ON);
+  this->with_current(Signal::OFF);
+  this->tick();
+  this->run(60);
+  ASSERT_EQ(this->pump.problem(), Problem::NO_CURRENT);
+  this->pump.set_mode(PumpMode::OFF);
+  this->pump.set_flow(Signal::OFF);
+  this->run(1);
+  EXPECT_FALSE(this->pump.has_problem());
+  // And the next start gets the prime timeout again
+  this->pump.set_mode(PumpMode::ON);
+  this->pump.set_flow(Signal::ON);
+  this->run(20);
+  ASSERT_TRUE(this->pump.relay());
+  EXPECT_FALSE(this->pump.has_problem());
+}
+
 // ── Not running, action: fault ───────────────────────────────────────────────
 
 class FaultTest : public ProofTest {

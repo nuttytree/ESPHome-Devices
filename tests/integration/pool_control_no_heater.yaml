@@ -1,0 +1,48 @@
+---
+# The least firmware pool_control can be part of: one pump on one relay, with no heater, no
+# sensors, no schedule and no clock, and the pump switch as its only entity. Building it
+# proves that the component compiles with everything optional left out; the firmware in
+# pool_control.yaml has all of it.
+substitutions:
+  # Both are set by the test run; these defaults let `esphome config` read the file.
+  api_port: "6053"
+  components_path: ../../components
+
+esphome:
+  name: pool-control-bare-host
+
+host:
+
+external_components:
+  - source:
+      type: local
+      path: ${components_path}
+    components: [pool_control]
+
+logger:
+  level: DEBUG
+
+api:
+  port: ${api_port}
+
+output:
+  - platform: template
+    id: pump_relay
+    type: binary
+    write_action:
+      - logger.log:
+          format: "sim: pump relay written %s"
+          args: ["ONOFF(state)"]
+
+pool_control:
+  boot_delay: 2s
+  pumps:
+    - id: pump
+      output: pump_relay
+      min_off_time: 1s
+
+switch:
+  - platform: pool_control
+    pump_id: pump
+    pump:
+      name: Pump

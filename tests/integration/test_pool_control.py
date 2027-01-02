@@ -571,6 +571,23 @@ def test_current_without_flow_stops_the_pump_and_it_retries(pool) -> None:
     )
 
 
+def test_flow_without_current_is_a_warning_and_the_pump_keeps_running(pool) -> None:
+    wait_until_running(pool)
+
+    # Water flows but the motor draws nothing: one of the two sensors is wrong
+    pool.turn_on("Sim Main Flow Stuck")
+    pool.turn_on("Sim Main Power Off")
+    pool.wait_for_all({"Main Problem": True, "Main Status": "Warning: no current"})
+    assert re.fullmatch(r"\d+ main_pump no_current", pool.state("Last Warning"))
+    assert pool.state("Main Relay") is True
+    assert pool.state("Main Running") is True
+    assert pool.state("Last Fault") is None
+
+    pool.turn_off("Sim Main Power Off")
+    pool.wait_for_all({"Main Problem": False, "Main Status": "Running (schedule)"})
+    assert pool.history("Main Relay").count(True) == 1
+
+
 def test_flow_while_the_pump_is_off_is_a_warning(pool) -> None:
     wait_until_all_off(pool)
 
@@ -928,3 +945,21 @@ def test_chlorine_estimate_reports_its_configuration(pool) -> None:
     pool.wait_for_log("Reference ORP: 720 mV")
     pool.wait_for_log(r"Temperature: 25 °C \(no sensor\)")
     pool.wait_for_log("Temperature Sensor: ")
+
+
+# ── With everything optional left out ────────────────────────────────────────
+
+
+def test_firmware_without_a_heater_or_sensors_builds_and_runs_its_pump(
+    bare_pool,
+) -> None:
+    # Nothing asks for the pump: no schedule, and the relay is written off at the start
+    bare_pool.wait_for("Pump", False)
+    bare_pool.wait_for_log("sim: pump relay written OFF")
+
+    bare_pool.turn_on("Pump")
+    bare_pool.wait_for("Pump", True)
+    bare_pool.wait_for_log("sim: pump relay written ON")
+
+    bare_pool.turn_off("Pump")
+    bare_pool.wait_for("Pump", False)
