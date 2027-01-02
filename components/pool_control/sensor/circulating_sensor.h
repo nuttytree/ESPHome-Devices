@@ -8,7 +8,8 @@
 namespace esphome::pool_control {
 
 /// Passes on another sensor's readings only while a pump has been running long enough for
-/// the water at an inline probe to be pool water, and keeps its last value otherwise.
+/// the water at an inline probe to be pool water, and keeps its last value otherwise. A
+/// source that reports no value (NaN) while the water circulates is passed on as no value.
 class CirculatingSensor final : public sensor::Sensor, public Component {
  public:
   void setup() override;

@@ -178,6 +178,26 @@ TEST_F(HeaterFaultTest, SwitchingHeatOnAgainDoesNotClearTheFault) {
   EXPECT_FALSE(this->heater.relay());
 }
 
+TEST_F(HeaterFaultTest, ASavedReasonAHeaterCannotLatchIsNotRestored) {
+  for (const Problem reason :
+       {Problem::NONE, Problem::NO_FLOW, Problem::NO_CURRENT, Problem::UNEXPECTED_FLOW, Problem::UNEXPECTED_CURRENT,
+        Problem::NO_TEMPERATURE, Problem::RELAY_MISMATCH, static_cast<Problem>(0x7F), static_cast<Problem>(0xFF)}) {
+    EXPECT_FALSE(this->heater.restore_fault(reason)) << "reason " << int(reason);
+  }
+  EXPECT_FALSE(this->heater.has_fault());
+  this->start_heating();
+  EXPECT_EQ(this->heater.status(), Status::HEATING);
+}
+
+TEST_F(HeaterFaultTest, EveryReasonAHeaterLatchesIsRestored) {
+  for (const Problem reason :
+       {Problem::HIGH_RETURN_TEMPERATURE, Problem::MAX_HEATING_TIME, Problem::NOT_HEATING, Problem::SENSOR_LOST}) {
+    EXPECT_TRUE(this->heater.restore_fault(reason)) << "reason " << int(reason);
+    EXPECT_TRUE(this->heater.has_fault());
+    EXPECT_EQ(this->heater.problem(), reason);
+  }
+}
+
 TEST_F(HeaterFaultTest, RestoredFaultBlocksHeatingFromTheStart) {
   this->heater.restore_fault(Problem::HIGH_RETURN_TEMPERATURE);
   // The climate entity restores its mode after the fault: off first, as at boot, then heat

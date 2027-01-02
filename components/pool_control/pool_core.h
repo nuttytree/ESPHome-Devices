@@ -180,7 +180,10 @@ class PumpCore : public DeviceCore {
   void set_prime_timeout(uint32_t ms) { this->prime_timeout_ms_ = ms; }
   void set_loss_timeout(uint32_t ms) { this->loss_timeout_ms_ = ms; }
   void set_retry_delay(uint32_t ms) { this->retry_delay_ms_ = ms; }
-  void set_unexpected_timeout(uint32_t ms) { this->unexpected_timeout_ms_ = ms; }
+  /// How long water may keep flowing after the relay opens before it is a warning.
+  void set_unexpected_flow_timeout(uint32_t ms) { this->unexpected_flow_timeout_ms_ = ms; }
+  /// How long the motor may keep drawing current after the relay opens before it is a warning.
+  void set_unexpected_current_timeout(uint32_t ms) { this->unexpected_current_timeout_ms_ = ms; }
   void set_max_retries(uint8_t retries) { this->max_retries_ = retries; }
   void set_not_running_action(NotRunningAction action) { this->not_running_action_ = action; }
   void set_has_flow_sensor(bool has) { this->has_flow_ = has; }
@@ -207,7 +210,9 @@ class PumpCore : public DeviceCore {
   bool reset_fault();
   /// Put back a fault that was saved before a restart: a latched one, or one that was waiting
   /// to retry together with the retries already used. The wait for a retry starts again.
-  void restore_fault(Problem reason, FaultState state = FaultState::LATCHED, uint8_t retries = 0, uint64_t now = 0);
+  /// Does nothing, and returns false, for anything a pump cannot have saved: a reason it is
+  /// never stopped for, or no fault at all. More retries than are allowed count as all used.
+  bool restore_fault(Problem reason, FaultState state = FaultState::LATCHED, uint8_t retries = 0, uint64_t now = 0);
 
   // State
   PumpMode mode() const { return this->mode_; }
@@ -259,7 +264,8 @@ class PumpCore : public DeviceCore {
   uint32_t prime_timeout_ms_{30000};
   uint32_t loss_timeout_ms_{5000};
   uint32_t retry_delay_ms_{300000};
-  uint32_t unexpected_timeout_ms_{30000};
+  uint32_t unexpected_flow_timeout_ms_{30000};
+  uint32_t unexpected_current_timeout_ms_{30000};
   uint16_t runtime_day_{0};
   uint8_t window_count_{0};
   uint8_t schedule_count_{0};
@@ -340,8 +346,9 @@ class HeaterCore : public DeviceCore {
   /// nothing, and returns false, while the cause can still be seen with the heater off:
   /// firing it would only fault it again.
   bool reset_fault();
-  /// Put back a fault that was saved before a restart.
-  void restore_fault(Problem reason) { this->fault_reason_ = reason; }
+  /// Put back a fault that was saved before a restart. Does nothing, and returns false, for
+  /// a reason a heater never latches.
+  bool restore_fault(Problem reason);
 
   // State
   bool heat() const { return this->heat_; }

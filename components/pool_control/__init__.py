@@ -75,6 +75,7 @@ CONF_SETTLE_TIME = "settle_time"
 CONF_START = "start"
 CONF_START_PUMP = "start_pump"
 CONF_TEMPERATURE_TIMEOUT = "temperature_timeout"
+CONF_UNEXPECTED_CURRENT_TIMEOUT = "unexpected_current_timeout"
 CONF_UNEXPECTED_FLOW_TIMEOUT = "unexpected_flow_timeout"
 CONF_WINDOWS = "windows"
 
@@ -303,6 +304,9 @@ PUMP_SCHEMA = cv.Schema(
             CONF_UNEXPECTED_FLOW_TIMEOUT, default="30s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(
+            CONF_UNEXPECTED_CURRENT_TIMEOUT, default="30s"
+        ): cv.positive_time_period_milliseconds,
+        cv.Optional(
             CONF_MIN_ON_TIME, default="0s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(
@@ -510,8 +514,13 @@ async def _pump_to_code(hub: cg.MockObj, config: ConfigType) -> None:
     cg.add(var.set_retry_delay(config[CONF_RETRY_DELAY].total_milliseconds))
     cg.add(var.set_max_retries(config[CONF_MAX_RETRIES]))
     cg.add(
-        var.set_unexpected_timeout(
+        var.set_unexpected_flow_timeout(
             config[CONF_UNEXPECTED_FLOW_TIMEOUT].total_milliseconds
+        )
+    )
+    cg.add(
+        var.set_unexpected_current_timeout(
+            config[CONF_UNEXPECTED_CURRENT_TIMEOUT].total_milliseconds
         )
     )
     cg.add(var.set_min_on_time(config[CONF_MIN_ON_TIME].total_milliseconds))

@@ -12,10 +12,14 @@ ESPHOME_LOG_TAG(TAG, "pool_control.sensor");
 
 void CirculatingSensor::setup() {
   this->source_->add_on_state_callback([this](float value) {
-    if (std::isnan(value) || !this->pump_->running())
+    if (!this->pump_->running() || this->pump_->running_for(millis_64()) < this->settle_time_ms_)
       return;
-    if (this->pump_->running_for(millis_64()) >= this->settle_time_ms_)
-      this->publish_state(value);
+    // A source with no value while the water circulates has failed, and the value kept here
+    // is no longer a reading of anything: say so once. While the pump is off a source is
+    // not believed either way, so the last good value stays.
+    if (std::isnan(value) && (!this->has_state() || std::isnan(this->state)))
+      return;
+    this->publish_state(value);
   });
 }
 

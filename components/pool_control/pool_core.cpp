@@ -252,13 +252,17 @@ bool PumpCore::reset_fault() {
   return true;
 }
 
-void PumpCore::restore_fault(Problem reason, FaultState state, uint8_t retries, uint64_t now) {
-  if (reason == Problem::NONE || state == FaultState::NONE)
-    return;
+bool PumpCore::restore_fault(Problem reason, FaultState state, uint8_t retries, uint64_t now) {
+  // Only what fault_() can have left behind; anything else was not saved by this pump
+  if (reason != Problem::NO_FLOW && reason != Problem::NO_CURRENT && reason != Problem::SENSOR_LOST)
+    return false;
+  if (state != FaultState::RETRY_WAIT && state != FaultState::LATCHED)
+    return false;
   this->fault_state_ = state;
   this->fault_reason_ = reason;
-  this->retries_ = retries;
+  this->retries_ = retries < this->max_retries_ ? retries : this->max_retries_;
   this->fault_since_ms_ = now;
+  return true;
 }
 
 RunningProof PumpCore::running_proof() const {
@@ -437,10 +441,12 @@ void PumpCore::prove_(uint64_t now) {
   if (!this->relay_) {
     this->running_ = false;
     Problem unexpected = Problem::NONE;
-    if (this->fault_state_ == FaultState::NONE && this->relay_age_(now) >= this->unexpected_timeout_ms_) {
-      if (this->has_flow_ && this->flow_ == Signal::ON) {
+    if (this->fault_state_ == FaultState::NONE) {
+      // Water coasts on after the motor stops, so each has its own time to settle
+      const uint64_t age = this->relay_age_(now);
+      if (this->has_flow_ && this->flow_ == Signal::ON && age >= this->unexpected_flow_timeout_ms_) {
         unexpected = Problem::UNEXPECTED_FLOW;
-      } else if (this->has_current_ && this->current_ == Signal::ON) {
+      } else if (this->has_current_ && this->current_ == Signal::ON && age >= this->unexpected_current_timeout_ms_) {
         unexpected = Problem::UNEXPECTED_CURRENT;
       }
     }
@@ -550,6 +556,16 @@ bool HeaterCore::fault_present_() const {
   if (this->fault_reason_ == Problem::HIGH_RETURN_TEMPERATURE)
     return this->has_return_ && !std::isnan(this->max_return_) && this->return_in_ > this->max_return_;
   return false;
+}
+
+bool HeaterCore::restore_fault(Problem reason) {
+  // Only the reasons a heater latches; anything else was not saved by this heater
+  if (reason != Problem::HIGH_RETURN_TEMPERATURE && reason != Problem::MAX_HEATING_TIME &&
+      reason != Problem::NOT_HEATING && reason != Problem::SENSOR_LOST) {
+    return false;
+  }
+  this->fault_reason_ = reason;
+  return true;
 }
 
 bool HeaterCore::reset_fault() {

@@ -115,6 +115,7 @@ pool_control:
       retry_delay: 10min
       max_retries: 3
       unexpected_flow_timeout: 1min
+      unexpected_current_timeout: 10s
       feedback_sensor: main_contactor
       schedules:
         - name: Summer

@@ -155,7 +155,8 @@ A complete device config is in [pool-controller.yaml](../../devices/pool-control
 - **loss_timeout** (Optional, time, default `5s`): How long a running pump may lose its proof before it counts as not running.
 - **retry_delay** (Optional, time, default `5min`): How long a pump stopped by a fault waits before it tries again.
 - **max_retries** (Optional, integer, default `2`): How many times a fault is retried before it latches.
-- **unexpected_flow_timeout** (Optional, time, default `30s`): How long flow or current may continue after the relay opens before a warning is raised.
+- **unexpected_flow_timeout** (Optional, time, default `30s`): How long water may keep flowing after the relay opens before a warning is raised. Water coasts on for a while after the motor stops.
+- **unexpected_current_timeout** (Optional, time, default `30s`): How long the motor may keep drawing current after the relay opens before a warning is raised. Current stops at once when the contactor opens, so this can be much shorter than the flow timeout; leave room for the current sensor's update interval.
 - **min_on_time** (Optional, time, default `0s`) and **min_off_time** (Optional, time, default `60s`): Limits on how fast the relay may cycle. A fault, an interlock or service mode stops the pump at once regardless.
 - **interlocks** (Optional, list of binary sensor IDs): As on the hub, for this pump only.
 - **feedback_sensor** (Optional, ID): A binary sensor that is on while the pump's relay or contactor is closed.
@@ -211,7 +212,7 @@ Every entity takes the usual entity options, including `device_id`.
 | `sensor` | | `estimated_free_chlorine` | A rough estimate of free chlorine from ORP and pH, see below. |
 | `climate` | `heater_id` | | The heater's thermostat. `default_target_temperature` (default `80°F`) applies until a target is set. |
 
-A **circulating** sensor republishes another sensor (`source_id`) only while the pump has been running for `settle_time` (default `60s`), and keeps its last value otherwise. Use it for probes in the plumbing, such as pH, ORP and temperature, which read standing water when the pump is off. It takes its unit, icon, device class and decimals from the source.
+A **circulating** sensor republishes another sensor (`source_id`) only while the pump has been running for `settle_time` (default `60s`), and keeps its last value otherwise. If the source reports that it has no value (NaN) while the water circulates, the circulating sensor loses its value too, until the next reading. Use it for probes in the plumbing, such as pH, ORP and temperature, which read standing water when the pump is off. It takes its unit, icon, device class and decimals from the source.
 
 ### Estimated free chlorine
 `estimated_free_chlorine` is a sensor that works out roughly how much free chlorine (in ppm) the ORP and pH readings stand for. **It is an estimate, and a rough one.** It depends on the stabilizer level you enter, it has to be calibrated against test kit readings, and before that it can be wrong several times over. It does not replace testing the water. Nothing in this component uses it to control anything, and it should not be used that way in an automation either.
@@ -224,7 +225,7 @@ A **circulating** sensor republishes another sensor (`source_id`) only while the
 - **slope** (Optional, mV, default `80mV`): How much the ORP rises for every tenfold increase of hypochlorous acid.
 - The usual sensor options. The unit is ppm.
 
-Point `orp_sensor`, `ph_sensor` and `temperature_sensor` at circulating sensors when the probes sit in the plumbing. The estimate is worked out again whenever one of its sensors publishes, so it then holds its value while the pump is off, as they do. It has no value until both ORP and pH have one, and it loses its value (Home Assistant shows "unknown") while a reading is NaN or outside what the model covers: ORP 0 to 1000 mV, pH 6 to 9, water 0 to 45 °C. It stops at 20 ppm; a reading of 20 means "off the scale". A probe that just stops publishing is not noticed: the estimate keeps its last value.
+Point `orp_sensor`, `ph_sensor` and `temperature_sensor` at circulating sensors when the probes sit in the plumbing. The estimate is worked out again whenever one of its sensors publishes, so it then holds its value while the pump is off, as they do. It has no value until both ORP and pH have one, and it loses its value (Home Assistant shows "unknown") while a reading is NaN or outside what the model covers: ORP 0 to 1000 mV, pH 6 to 9, water 0 to 45 °C. It stops at 20 ppm; a reading of 20 means "off the scale". A probe that just stops publishing is not noticed: the estimate, like a circulating sensor, keeps its last value. To catch that, give the probe's own sensor a `timeout` filter, which makes it report that it has no value.
 
 **How it works.** An ORP probe responds to hypochlorous acid (HOCl), the form of chlorine that does the work, and not to the rest of what a test kit counts as free chlorine. The estimate takes three steps:
 
