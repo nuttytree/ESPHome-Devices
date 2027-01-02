@@ -454,6 +454,24 @@ def pool_control_firmware() -> tuple[Path, int]:
     return build_firmware("pool_control")
 
 
+@pytest.fixture(scope="session")
+def pool_control_no_heater_firmware() -> tuple[Path, int]:
+    return build_firmware("pool_control_no_heater")
+
+
+@pytest.fixture
+def bare_pool(
+    pool_control_no_heater_firmware: tuple[Path, int], tmp_path: Path
+) -> Iterator[HostDevice]:
+    """The firmware with one pump and nothing optional, started with nothing saved."""
+    device = HostDevice(*pool_control_no_heater_firmware, tmp_path / "prefs")
+    try:
+        device.start()
+        yield device
+    finally:
+        device.close()
+
+
 @pytest.fixture
 def pool(
     pool_control_firmware: tuple[Path, int], tmp_path: Path

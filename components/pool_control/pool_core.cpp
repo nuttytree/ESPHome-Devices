@@ -388,6 +388,7 @@ void PumpCore::decide_(uint64_t now) {
     this->proof_absent_ = false;
     this->tripped_ = false;
     this->dry_tracking_ = false;
+    this->idle_tracking_ = false;
     this->warning_ = Problem::NONE;
   } else if (!target && this->relay_) {
     this->stop_(now);
@@ -460,11 +461,26 @@ void PumpCore::prove_(uint64_t now) {
     this->proof_absent_ = false;
     this->tripped_ = false;
     this->dry_tracking_ = false;
-    this->warning_ = Problem::NONE;
+    // Water flows, but a current sensor that is not the proof reads nothing: a flow switch
+    // that is stuck on, or a sensor that measures nothing. Only a warning; a sensor that
+    // has stopped publishing says nothing either way.
+    Problem warning = Problem::NONE;
+    if (proof == RunningProof::FLOW && this->has_current_ && this->current_ == Signal::OFF) {
+      if (!this->idle_tracking_) {
+        this->idle_tracking_ = true;
+        this->idle_since_ms_ = now;
+      }
+      if (this->relay_age_(now) >= this->prime_timeout_ms_ && now - this->idle_since_ms_ >= this->loss_timeout_ms_)
+        warning = Problem::NO_CURRENT;
+    } else {
+      this->idle_tracking_ = false;
+    }
+    this->warning_ = warning;
     // A run this long means the earlier failures are over.
     if (this->retries_ > 0 && now - this->running_since_ms_ >= this->retry_delay_ms_)
       this->retries_ = 0;
   } else {
+    this->idle_tracking_ = false;
     if (!this->proof_absent_) {
       this->proof_absent_ = true;
       this->proof_absent_since_ms_ = now;
