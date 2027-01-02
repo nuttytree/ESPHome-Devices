@@ -301,6 +301,41 @@ TEST_F(ProofTest, NoRetryWhileTheCurrentSensorIsStillLost) {
   EXPECT_TRUE(this->pump.relay());
 }
 
+TEST_F(FaultTest, ARestoredRetryWaitStartsItsWaitAgain) {
+  // As after a restart: the pump had stopped for no flow and was waiting for its first retry
+  this->pump.restore_fault(Problem::NO_FLOW, FaultState::RETRY_WAIT, 0, this->now);
+  this->tick();
+  this->run(299);
+  EXPECT_FALSE(this->pump.relay());
+  EXPECT_EQ(this->pump.status(), Status::FAULT_NO_FLOW_RETRY);
+  this->run(1);
+  EXPECT_TRUE(this->pump.relay());
+  EXPECT_EQ(this->pump.retries(), 1);
+}
+
+TEST_F(FaultTest, ARestoredRetryWaitKeepsTheRetriesAlreadyUsed) {
+  // One of the two retries was used before the restart, so one is left
+  this->pump.restore_fault(Problem::NO_FLOW, FaultState::RETRY_WAIT, 1, this->now);
+  this->tick();
+  int starts = 0;
+  bool last = this->pump.relay();
+  for (int second = 0; second < 3600; second++) {
+    this->run(1);
+    if (this->pump.relay() && !last)
+      starts++;
+    last = this->pump.relay();
+  }
+  EXPECT_EQ(starts, 1);
+  EXPECT_EQ(this->pump.fault_state(), FaultState::LATCHED);
+}
+
+TEST_F(FaultTest, RestoringNoFaultChangesNothing) {
+  this->pump.restore_fault(Problem::NONE, FaultState::LATCHED, 2, 0);
+  this->pump.restore_fault(Problem::NO_FLOW, FaultState::NONE, 2, 0);
+  EXPECT_EQ(this->pump.fault_state(), FaultState::NONE);
+  EXPECT_EQ(this->pump.retries(), 0);
+}
+
 TEST_F(FaultTest, ResetClearsALatchedFault) {
   this->pump.set_max_retries(0);
   this->tick();

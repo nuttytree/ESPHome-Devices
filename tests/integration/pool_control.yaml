@@ -124,7 +124,8 @@ pool_control:
       not_running_action: fault
       prime_timeout: 3s
       loss_timeout: 2s
-      retry_delay: 3s
+      # Long enough for a test to restart the controller during the wait
+      retry_delay: 8s
       max_retries: 1
       min_off_time: 1s
   heaters:
@@ -451,6 +452,13 @@ button:
     name: Action Heater Reset Fault
     on_press:
       - pool_control.heater.reset_fault: pool_heater
+  # A failed read: both temperature sensors publish a value that is not a number
+  - platform: template
+    name: Sim Temperature Glitch
+    on_press:
+      - lambda: |-
+          id(water_temperature).publish_state(NAN);
+          id(return_temperature).publish_state(NAN);
   - platform: template
     name: Action Stop All
     on_press:

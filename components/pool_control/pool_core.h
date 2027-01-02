@@ -205,8 +205,9 @@ class PumpCore : public DeviceCore {
   /// Clear a fault, latched or waiting to retry. Does nothing, and returns false, while the
   /// cause can still be seen with the pump off: switching it on would only fault it again.
   bool reset_fault();
-  /// Put back a latched fault that was saved before a restart.
-  void restore_fault(Problem reason);
+  /// Put back a fault that was saved before a restart: a latched one, or one that was waiting
+  /// to retry together with the retries already used. The wait for a retry starts again.
+  void restore_fault(Problem reason, FaultState state = FaultState::LATCHED, uint8_t retries = 0, uint64_t now = 0);
 
   // State
   PumpMode mode() const { return this->mode_; }
@@ -218,6 +219,8 @@ class PumpCore : public DeviceCore {
   /// How long the pump has been running without interruption, 0 when it is not.
   uint64_t running_for(uint64_t now) const { return this->running_ ? now - this->running_since_ms_ : 0; }
   FaultState fault_state() const { return this->fault_state_; }
+  /// The retries used up since the pump last ran for long enough to forget them.
+  uint8_t retries() const { return this->retries_; }
   /// The reason for the current fault, or else for the current warning.
   Problem problem() const;
   bool has_problem() const { return this->problem() != Problem::NONE; }

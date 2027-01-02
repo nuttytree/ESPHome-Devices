@@ -137,13 +137,17 @@ class Pump final : public PumpCore, public Equipment {
   void publish_selects_();
   void save_();
 
-  /// What survives a restart: only things the user set, plus a latched fault.
+  /// What survives a restart: only things the user set, plus a fault and its retries.
   struct Saved {
     uint8_t mode;
     uint8_t schedule;
     uint8_t fault;
+    uint8_t fault_state;
+    uint8_t retries;
     bool operator==(const Saved &other) const = default;
   } __attribute__((packed));
+  /// What save_() would write now.
+  Saved snapshot_() const;
 
   ESPPreferenceObject pref_;
   Saved saved_{};
@@ -208,6 +212,8 @@ class Heater final : public HeaterCore, public Equipment {
   sensor::Sensor *return_temperature_sensor_{nullptr};
   uint64_t temperature_seen_ms_{0};
   uint64_t return_temperature_seen_ms_{0};
+  float temperature_{NAN};
+  float return_temperature_{NAN};
   uint32_t temperature_timeout_ms_{120000};
   uint32_t preference_key_{0};
   Problem saved_fault_{Problem::NONE};
