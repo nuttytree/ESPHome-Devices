@@ -455,21 +455,85 @@ TEST_F(HeaterFaultTest, LostReturnSensorFaultStaysUntilReset) {
   EXPECT_EQ(this->heater.status(), Status::HEATING);
 }
 
-TEST_F(HeaterFaultTest, ResetWithTheReturnSensorStillLostFaultsAgain) {
+TEST_F(HeaterFaultTest, ResetDoesNothingWhileTheReturnSensorIsStillLost) {
   this->heater.set_return_sensor_lost_fault(true);
   this->start_heating();
   this->heater.set_return_temperature(NAN);
   this->run(1);
   ASSERT_TRUE(this->heater.has_fault());
-  this->heater.reset_fault();
-  // The heater is not firing, so nothing is wrong yet...
+  // Firing the heater to find out what is already known would only fault it again
+  EXPECT_FALSE(this->heater.reset_fault());
+  for (int second = 0; second < 600; second++) {
+    this->run(1);
+    ASSERT_FALSE(this->heater.relay());
+  }
+  EXPECT_EQ(this->heater.status(), Status::FAULT_SENSOR_LOST);
+  // With the sensor back the same reset works
+  this->heater.set_return_temperature(COLD + 5.0f);
+  EXPECT_TRUE(this->heater.reset_fault());
   this->run(1);
   EXPECT_TRUE(this->heater.relay());
-  EXPECT_FALSE(this->heater.has_fault());
-  // ...and the first check of the firing heater stops it again
+  EXPECT_FALSE(this->heater.has_problem());
+}
+
+TEST_F(HeaterFaultTest, ResetDoesNothingWhileTheReturnWaterIsStillTooHot) {
+  this->start_heating();
+  this->heater.set_return_temperature(MAX_RETURN + 0.5f);
   this->run(1);
+  ASSERT_TRUE(this->heater.has_fault());
+  EXPECT_FALSE(this->heater.reset_fault());
+  this->run_minutes(10);
   EXPECT_FALSE(this->heater.relay());
-  EXPECT_EQ(this->heater.status(), Status::FAULT_SENSOR_LOST);
+  EXPECT_EQ(this->heater.status(), Status::FAULT_HIGH_RETURN_TEMPERATURE);
+  // A reading that has gone missing no longer shows the cause
+  this->heater.set_return_temperature(NAN);
+  EXPECT_TRUE(this->heater.reset_fault());
+}
+
+TEST_F(HeaterFaultTest, ResetOfOtherFaultsDoesNotLookAtTheReturnSensor) {
+  this->heater.set_return_sensor_lost_fault(true);
+  this->heater.restore_fault(Problem::NOT_HEATING);
+  this->heater.set_return_temperature(NAN);
+  EXPECT_TRUE(this->heater.reset_fault());
+}
+
+TEST_F(HeaterFaultTest, ALostReturnSensorFaultCanBeResetOnceItOnlyWarns) {
+  // Saved as a fault, then the configuration was changed back to warn
+  this->heater.restore_fault(Problem::SENSOR_LOST);
+  this->heater.set_return_temperature(NAN);
+  EXPECT_TRUE(this->heater.reset_fault());
+}
+
+TEST_F(HeaterFaultTest, DoesNotFireWithoutAReturnReadingWhenLosingItFaults) {
+  this->heater.set_return_sensor_lost_fault(true);
+  // As after a restart: the sensor has not published yet
+  this->heater.set_return_temperature(NAN);
+  this->pump.set_mode(PumpMode::ON);
+  this->heater.set_heat(true);
+  this->tick();
+  for (int second = 0; second < 600; second++) {
+    this->run(1);
+    ASSERT_FALSE(this->heater.relay());
+  }
+  // Nothing is latched: the heater is only waiting
+  EXPECT_FALSE(this->heater.has_fault());
+  EXPECT_EQ(this->heater.problem(), Problem::SENSOR_LOST);
+  EXPECT_EQ(this->heater.status(), Status::WARNING_SENSOR_LOST);
+  this->heater.set_return_temperature(COLD);
+  this->run(1);
+  EXPECT_TRUE(this->heater.relay());
+  EXPECT_FALSE(this->heater.has_problem());
+  EXPECT_EQ(this->heater.status(), Status::HEATING);
+}
+
+TEST_F(HeaterFaultTest, FiresWithoutAReturnReadingWhenLosingItOnlyWarns) {
+  this->heater.set_return_temperature(NAN);
+  this->pump.set_mode(PumpMode::ON);
+  this->heater.set_heat(true);
+  this->tick();
+  this->run(60);
+  EXPECT_TRUE(this->heater.relay());
+  EXPECT_EQ(this->heater.status(), Status::WARNING_SENSOR_LOST);
 }
 
 TEST_F(HeaterFaultTest, LostReturnSensorFaultStillCoolsDown) {
@@ -490,8 +554,22 @@ TEST_F(HeaterFaultTest, SwitchingHeatOffClearsTheLostReturnSensorFault) {
   this->heater.set_return_temperature(NAN);
   this->run(1);
   ASSERT_TRUE(this->heater.has_fault());
+  this->heater.set_return_temperature(COLD + 5.0f);
   this->heater.set_heat(false);
   EXPECT_FALSE(this->heater.has_fault());
+}
+
+TEST_F(HeaterFaultTest, SwitchingHeatOffKeepsTheFaultWhileTheReturnSensorIsStillLost) {
+  this->heater.set_return_sensor_lost_fault(true);
+  this->start_heating();
+  this->heater.set_return_temperature(NAN);
+  this->run(1);
+  ASSERT_TRUE(this->heater.has_fault());
+  this->heater.set_heat(false);
+  EXPECT_FALSE(this->heater.heat());
+  EXPECT_TRUE(this->heater.has_fault());
+  this->run(1);
+  EXPECT_EQ(this->heater.status(), Status::FAULT_SENSOR_LOST);
 }
 
 TEST_F(HeaterFaultTest, LostReturnSensorIsNoFaultWhileNotFiring) {

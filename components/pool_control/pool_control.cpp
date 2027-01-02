@@ -185,8 +185,11 @@ void Pump::command_run_for(uint32_t ms) { this->run_for(ms, millis_64()); }
 void Pump::command_reset_fault() {
   if (this->fault_state() == FaultState::NONE)
     return;
+  if (!this->reset_fault()) {
+    ESP_LOGW(TAG, "'%s': fault not reset, its cause is still there", this->name_);
+    return;
+  }
   ESP_LOGI(TAG, "'%s': fault reset", this->name_);
-  this->reset_fault();
   this->save_();
 }
 
@@ -329,8 +332,11 @@ void Heater::sample_(uint64_t now) {
 void Heater::command_reset_fault() {
   if (!this->has_fault())
     return;
+  if (!this->reset_fault()) {
+    ESP_LOGW(TAG, "'%s': fault not reset, its cause is still there", this->name_);
+    return;
+  }
   ESP_LOGI(TAG, "'%s': fault reset", this->name_);
-  this->reset_fault();
   this->save_();
 }
 

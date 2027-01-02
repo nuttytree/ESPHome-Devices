@@ -437,6 +437,14 @@ def test_return_temperature_that_stops_arriving_faults_the_heater(pool) -> None:
     # A fault, so no warning came with it
     assert pool.state("Last Warning") is None
 
+    # A reset does nothing while the sensor is still lost: the heater is not fired to find
+    # out what is already known
+    pool.press("Heater Reset Fault")
+    pool.wait_for_log("'pool_heater': fault not reset, its cause is still there")
+    pool.stays("Heater Relay", False, 4.0)
+    assert pool.state("Heater Status") == "Fault: sensor lost"
+    assert pool.history("Heater Relay").count(True) == 1
+
     # The sensor is back, but the fault is latched
     pool.turn_off("Sim Return Temperature Silent")
     pool.stays("Heater Relay", False, 4.0)
@@ -471,6 +479,8 @@ def test_reset_fault_action_clears_a_heater_fault(pool) -> None:
     pool.set_number("Sim Heater Rise", 20.0)
     pool.wait_for("Heater Status", "Fault: return temperature too high")
     pool.set_number("Sim Heater Rise", 5.0)
+    # A reset is refused until the sensor has reported the cooler water
+    pool.sleep(2 * TICK)
 
     pool.press("Action Heater Reset Fault")
     pool.wait_for_all({"Heater Relay": True, "Heater Problem": False})
