@@ -655,7 +655,8 @@ def test_reset_fault_action_clears_a_pump_fault(pool) -> None:
     wait_until_all_off(pool)
     pool.turn_on("Sim Cleaner Flow Blocked")
     pool.select("Cleaner Mode", "On")
-    pool.wait_for("Cleaner Status", "Fault: no flow")
+    # Two failed starts with the wait for the retry between them
+    pool.wait_for("Cleaner Status", "Fault: no flow", timeout=30.0)
     pool.turn_off("Sim Cleaner Flow Blocked")
 
     pool.press("Action Cleaner Reset Fault")
