@@ -252,11 +252,13 @@ bool PumpCore::reset_fault() {
   return true;
 }
 
-void PumpCore::restore_fault(Problem reason) {
-  if (reason == Problem::NONE)
+void PumpCore::restore_fault(Problem reason, FaultState state, uint8_t retries, uint64_t now) {
+  if (reason == Problem::NONE || state == FaultState::NONE)
     return;
-  this->fault_state_ = FaultState::LATCHED;
+  this->fault_state_ = state;
   this->fault_reason_ = reason;
+  this->retries_ = retries;
+  this->fault_since_ms_ = now;
 }
 
 RunningProof PumpCore::running_proof() const {

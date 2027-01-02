@@ -356,6 +356,24 @@ def test_water_temperature_that_stops_arriving_stops_the_heater(pool) -> None:
     pool.wait_for_all({"Heater Relay": True, "Heater Problem": False})
 
 
+def test_temperature_readings_that_are_not_numbers_do_not_stop_the_heater(pool) -> None:
+    start_heating(pool)
+    pool.sleep(2 * TICK)
+
+    # Spread over two seconds, so that the controller decides with such a reading as the
+    # latest one from each sensor
+    for _ in range(6):
+        pool.press("Sim Temperature Glitch")
+        pool.sleep(0.35)
+
+    pool.stays("Heater Relay", True, 3.0)
+    assert pool.history("Heater Relay").count(True) == 1
+    assert pool.state("Heater Status") == "Heating"
+    assert pool.state("Heater Problem") is False
+    assert pool.state("Last Fault") is None
+    assert pool.state("Last Warning") is None
+
+
 def test_return_water_that_is_too_hot_faults_the_heater_until_it_is_reset(pool) -> None:
     start_heating(pool)
 
@@ -597,6 +615,8 @@ def test_pump_fault_latches_after_its_retries_and_survives_a_restart(pool) -> No
     pool.stays("Cleaner Relay", False, 4.0)
     assert True not in pool.history("Cleaner Relay")
     assert True not in pool.history("Main Relay")
+    # The fault was reported before the restart; on_fault does not run for it again
+    assert pool.state("Last Fault") is None
 
     pool.press("Cleaner Reset Fault")
     pool.wait_for_all(
@@ -611,11 +631,32 @@ def test_pump_fault_latches_after_its_retries_and_survives_a_restart(pool) -> No
     assert "Fault: no flow" not in pool.history("Cleaner Status")
 
 
+def test_pump_that_waits_to_retry_still_waits_after_a_restart(pool) -> None:
+    wait_until_all_off(pool)
+    pool.turn_on("Sim Cleaner Flow Blocked")
+    pool.select("Cleaner Mode", "On")
+    pool.wait_for("Cleaner Status", "Fault: no flow (will retry)")
+
+    # The restart does not wipe the fault and start the pump at once: the wait begins again
+    pool.restart()
+    pool.wait_for("Cleaner Status", "Fault: no flow (will retry)")
+    assert True not in pool.history("Cleaner Relay")
+    assert pool.state("Cleaner Problem") is True
+    assert pool.state("Last Fault") is None
+
+    # The simulated blockage did not survive the restart, so the retry succeeds
+    pool.wait_for_all(
+        {"Cleaner Relay": True, "Cleaner Running": True, "Cleaner Problem": False}
+    )
+    assert pool.state("Last Fault") is None
+
+
 def test_reset_fault_action_clears_a_pump_fault(pool) -> None:
     wait_until_all_off(pool)
     pool.turn_on("Sim Cleaner Flow Blocked")
     pool.select("Cleaner Mode", "On")
-    pool.wait_for("Cleaner Status", "Fault: no flow")
+    # Two failed starts with the wait for the retry between them
+    pool.wait_for("Cleaner Status", "Fault: no flow", timeout=30.0)
     pool.turn_off("Sim Cleaner Flow Blocked")
 
     pool.press("Action Cleaner Reset Fault")
@@ -781,6 +822,8 @@ def test_heater_fault_and_the_thermostat_survive_a_restart(pool) -> None:
     assert climate.target_temperature == pytest.approx(30.0)
     pool.stays("Heater Relay", False, 4.0)
     assert True not in pool.history("Heater Relay")
+    # The fault was reported before the restart; on_fault does not run for it again
+    assert pool.state("Last Fault") is None
 
     pool.press("Heater Reset Fault")
     pool.wait_for_all({"Heater Relay": True, "Heater Problem": False})

@@ -95,10 +95,16 @@ void Pump::setup_() {
   if (this->pref_.load(&saved) && saved.mode <= static_cast<uint8_t>(PumpMode::ON)) {
     this->set_mode(static_cast<PumpMode>(saved.mode));
     this->set_active_schedule(saved.schedule);
-    this->restore_fault(static_cast<Problem>(saved.fault));
+    // Only the reasons a pump can be stopped for; anything else is not ours
+    const auto reason = static_cast<Problem>(saved.fault);
+    const auto state = static_cast<FaultState>(saved.fault_state);
+    if ((reason == Problem::NO_FLOW || reason == Problem::NO_CURRENT || reason == Problem::SENSOR_LOST) &&
+        (state == FaultState::RETRY_WAIT || state == FaultState::LATCHED))
+      this->restore_fault(reason, state, saved.retries, millis_64());
   }
-  this->saved_ = {static_cast<uint8_t>(this->mode()), this->active_schedule(),
-                  static_cast<uint8_t>(this->fault_state() == FaultState::LATCHED ? this->problem() : Problem::NONE)};
+  this->saved_ = this->snapshot_();
+  // A fault that was there before the restart has been reported: on_fault is for new ones
+  this->published_fault_state_ = this->fault_state();
 #ifdef USE_SENSOR
   if (this->current_sensor_ != nullptr) {
     // Timestamp every reading: a sensor that has stopped publishing must not be trusted.
@@ -193,14 +199,23 @@ void Pump::command_reset_fault() {
   this->save_();
 }
 
+Pump::Saved Pump::snapshot_() const {
+  // The retries are kept only with a fault: a pump that runs between two retries is not
+  // worth a write to flash.
+  const FaultState state = this->fault_state();
+  const bool fault = state != FaultState::NONE;
+  return {static_cast<uint8_t>(this->mode()), this->active_schedule(),
+          static_cast<uint8_t>(fault ? this->problem() : Problem::NONE), static_cast<uint8_t>(state),
+          static_cast<uint8_t>(fault ? this->retries() : 0)};
+}
+
 void Pump::save_() {
-  const Saved saved{static_cast<uint8_t>(this->mode()), this->active_schedule(),
-                    static_cast<uint8_t>(this->fault_state() == FaultState::LATCHED ? this->problem() : Problem::NONE)};
+  const Saved saved = this->snapshot_();
   if (saved == this->saved_)
     return;
   this->saved_ = saved;
   this->pref_.save(&saved);
-  // These change only when the user acts or a fault latches, so write them through at once
+  // These change only when the user acts or a fault comes or goes, so write them through at once
   // and do not leave them to the flash write interval.
   global_preferences->sync();
 }
@@ -269,15 +284,25 @@ void Heater::setup_() {
         reason == Problem::NOT_HEATING || reason == Problem::SENSOR_LOST) {
       this->restore_fault(reason);
       this->saved_fault_ = reason;
+      // It has been reported before the restart: on_fault is for new ones
+      this->published_fault_ = true;
     }
   }
-  // Timestamp every reading: a sensor that has stopped publishing must not be trusted.
-  this->temperature_sensor_->add_on_state_callback([this](float) {
+  // Keep and timestamp every usable reading: a sensor that has stopped publishing them must
+  // not be trusted. A reading that is not a number is passed over, so one failed read does
+  // not stop the heater; a sensor that gives nothing else is lost after the timeout.
+  this->temperature_sensor_->add_on_state_callback([this](float value) {
+    if (std::isnan(value))
+      return;
+    this->temperature_ = value;
     this->temperature_seen_ms_ = millis_64();
     this->temperature_seen_ = true;
   });
   if (this->return_temperature_sensor_ != nullptr) {
-    this->return_temperature_sensor_->add_on_state_callback([this](float) {
+    this->return_temperature_sensor_->add_on_state_callback([this](float value) {
+      if (std::isnan(value))
+        return;
+      this->return_temperature_ = value;
       this->return_temperature_seen_ms_ = millis_64();
       this->return_temperature_seen_ = true;
     });
@@ -318,13 +343,12 @@ void Heater::dump_config_() {
 }
 
 void Heater::sample_(uint64_t now) {
-  const float temperature = this->temperature_sensor_->state;
   const bool stale = !this->temperature_seen_ || now - this->temperature_seen_ms_ > this->temperature_timeout_ms_;
-  this->set_temperature(stale ? NAN : temperature);
+  this->set_temperature(stale ? NAN : this->temperature_);
   if (this->return_temperature_sensor_ != nullptr) {
     const bool return_stale =
         !this->return_temperature_seen_ || now - this->return_temperature_seen_ms_ > this->temperature_timeout_ms_;
-    this->set_return_temperature(return_stale ? NAN : this->return_temperature_sensor_->state);
+    this->set_return_temperature(return_stale ? NAN : this->return_temperature_);
   }
   this->set_feedback(this->feedback_signal_());
 }
